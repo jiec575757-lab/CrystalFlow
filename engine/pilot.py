@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 import checkpoints
@@ -228,14 +229,8 @@ def record(folder, attempts, card, trial, result, switch, problems, notes, pendi
     return attempt["passed"]
 
 
-def verify(folder, card, raw, args, db, info, selected):
-    """Recheck a completed rehearsal against the stored run, current method and inputs."""
-    log = read(folder / "pilot.json")
-    if not log.get("attempts"):
-        raise ValueError("缺少典型材料测试版本记录")
-    attempt = log["attempts"][-1]
-    if not log["passed"] or not attempt["passed"]:
-        raise ValueError("典型材料测试未通过，请返回设计流程")
+def completed(folder, attempt, db):
+    """Match a specific recorded trial to its database run and immutable results."""
     trial = folder / attempt["trial"]
     path = trial / "results.json"
     if sha256(path) != attempt["results_sha256"]:
@@ -246,19 +241,67 @@ def verify(folder, card, raw, args, db, info, selected):
         raise ValueError("原库中缺少已完整结束的典型材料测试")
     metadata = json.loads(run["metadata"])
     runtime = metadata["runtime"]
-    refs = matching.references(db, matching.settings(raw.get("dedup", {})))
-    if runtime.get("trial") != identity(card, raw, args, db, info, refs):
-        raise ValueError("任务卡、输入、参考范围、MP 数据或计算版本变化，请重做典型材料测试")
+    if (result["run_id"] != attempt["run_id"] or result["review"]["quality"] != attempt["quality"]
+            or result["provenance"]["trial"] != runtime["trial"]
+            or result["provenance"]["weights"] != runtime["weights"]):
+        raise ValueError("典型材料测试版本、模型或成绩与记录不符")
     rows = {r["id"]: json.loads(r["details"]) for r in db.execute(
         "SELECT id,details FROM candidates WHERE run=?", (attempt["run_id"],))}
     if rows != {r["id"]: r for r in result["candidates"]}:
         raise ValueError("对照明细与数据库不符")
-    assessment = review.assess(metadata["goal"], selected, list(rows.values()), runtime["controls"], trial)
-    if not passed(assessment):
+    return metadata, result
+
+
+def check_exploratory(assessment):
+    controls = [c for c in assessment["controls"] if c["role"] != "reference"]
+    if any(not c["evaluated"] and c["outcome"] != "prediction" for c in controls):
+        raise ValueError("对照晶相不可达或身份待核，请先核对对照与取材范围")
+    if not {"positive", "negative"} <= {c["role"] for c in controls if c["evaluated"]}:
+        raise ValueError("正负对照各需至少一个可判定晶相，请先补全对照或预测")
+
+
+def verify(folder, card, raw, args, db, info, selected, selected_from=None):
+    """Check the current rehearsal. Manual selection changes only the acceptance decision."""
+    log = read(folder / "pilot.json")
+    if not log.get("attempts"):
+        raise ValueError("缺少典型材料测试版本记录")
+    attempt = log["attempts"][-1]
+    if selected_from is not None:
+        if (not re.fullmatch(r"r[0-9]+/v[0-9]+", selected_from) or len(log["attempts"]) != 1
+                or raw.get("prescreen", {}).get("max_trials") != 1 or attempt["trial"] != "v01"
+                or folder != card.parent / "pilot" or read(folder / "v01-inputs/design.json") != raw):
+            raise ValueError("人工选定须使用单版固定复核记录")
+    elif not log["passed"] or not attempt["passed"]:
+        raise ValueError("典型材料测试未通过，请返回设计流程")
+    metadata, result = completed(folder, attempt, db)
+    runtime = metadata["runtime"]
+    refs = matching.references(db, matching.settings(raw.get("dedup", {})))
+    if runtime.get("trial") != identity(card, raw, args, db, info, refs):
+        raise ValueError("任务卡、输入、参考范围、MP 数据或计算版本变化，请重做典型材料测试")
+    assessment = review.assess(metadata["goal"], selected, result["candidates"], runtime["controls"],
+                               folder / attempt["trial"])
+    if selected_from is not None:
+        check_exploratory(assessment)
+        manifest = card.parent / "selection.json"
+        if not manifest.is_file():
+            raise ValueError("缺少人工选定的方案记录")
+        choice = read(manifest)
+        signature = choice.pop("confirmation", None)
+        weights = {key: w["files"] for key, w in runtime["weights"].items()}
+        if (signature != materials.fingerprint(choice) or choice.get("source") != selected_from
+                or choice.get("card_sha256") != materials.fingerprint(raw)
+                or choice.get("weights_sha256") != materials.fingerprint(weights)):
+            raise ValueError("人工选定的版本、任务卡或模型权重与固定复核不一致")
+        if assessment["quality"] != attempt["quality"]:
+            raise ValueError("固定复核的成绩与记录不符")
+    elif not passed(assessment):
         raise ValueError("复核典型材料记录未通过")
-    return dict(directory=str(folder), run_id=attempt["run_id"], metrics=assessment["metrics"],
-                quality=assessment["quality"], profile=assessment["profile"],
-                results_sha256=attempt["results_sha256"], attempts=len(log["attempts"]))
+    proof = dict(directory=str(folder), run_id=attempt["run_id"], metrics=assessment["metrics"],
+                 quality=assessment["quality"], profile=assessment["profile"],
+                 results_sha256=attempt["results_sha256"], attempts=len(log["attempts"]))
+    if selected_from is not None:
+        proof["selected_from"] = selected_from
+    return proof
 
 
 def build(args, db, proof):

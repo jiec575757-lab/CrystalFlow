@@ -522,17 +522,17 @@ def rehearse(cards, folder, db_path):
     raise SystemExit(f"典型材料测试未通过，已停止建池。请查看 {folder / 'report.md'}")
 
 
-def build_pool(card, folder, db_path):
+def build_pool(card, folder, db_path, selected_from=None):
     data = models.catalog()
     raw, goal, args, selected = recipe(card, data, db_path)
     info = model_info(goal, data, selected)
     with closing(materials.connect(db_path)) as db:
         db.execute("BEGIN")
-        proof = pilot.verify(folder, card, raw, args, db, info, selected)
+        proof = pilot.verify(folder, card, raw, args, db, info, selected, selected_from)
         pilot.build(args, db, proof)
 
 
-def run(card, dest, resume, db_path, plan=False, tested=None):
+def run(card, dest, resume, db_path, plan=False, tested=None, selected_from=None):
     start = time.monotonic()
     data = models.catalog()
     raw = json.loads(card.read_text(), object_pairs_hook=unique_fields)
@@ -591,7 +591,7 @@ def run(card, dest, resume, db_path, plan=False, tested=None):
         return
     with closing(materials.connect(db_path)) as db:
         db.execute("BEGIN")
-        checked = pilot.verify(tested, card, raw, args, db, info, selected)
+        checked = pilot.verify(tested, card, raw, args, db, info, selected, selected_from)
         require(not proof or proof == checked, "建池与当前测试记录不一致")
         info["pilot"] = checked
         result = calculate(card, goal, data, selected, dest, resume, db_path, db, info, start, ledger)
@@ -611,19 +611,23 @@ if __name__ == "__main__":
     mode.add_argument("--build-pool", type=Path, help="核验指定测试目录，按通过的任务卡建池")
     parser.add_argument("--alternative", type=Path, action="append", default=[], help="优先于自动换模的同目标备选任务卡")
     parser.add_argument("--tested", type=Path, help="给定结构清单的前置测试目录")
+    parser.add_argument("--selected-from", help="人工确认的历史方案 rNN/vNN，使用单版复核作探索性筛选")
     mode.add_argument("--out", type=Path, help="新建本轮输出目录")
     mode.add_argument("--resume", type=Path, help="接续中断或有待处理项的本轮目录")
     args = parser.parse_args()
     try:
         database = args.db.expanduser().resolve()
         require(not args.alternative or args.pilot, "--alternative 需配合 --pilot")
+        require(args.selected_from is None or args.build_pool or args.out or args.resume,
+                "--selected-from 仅用于已确认方案的建池、筛选或接续")
         if args.pilot:
             rehearse([p.resolve() for p in [args.goal, *args.alternative]], args.pilot.resolve(), database)
         elif args.build_pool:
-            build_pool(args.goal.resolve(), args.build_pool.resolve(), database)
+            build_pool(args.goal.resolve(), args.build_pool.resolve(), database, args.selected_from)
         else:
             dest = args.out or args.resume
             run(args.goal.resolve(), dest.resolve() if dest else None, bool(args.resume), database,
-                plan=args.plan, tested=args.tested.resolve() if args.tested else None)
+                plan=args.plan, tested=args.tested.resolve() if args.tested else None,
+                selected_from=args.selected_from)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))

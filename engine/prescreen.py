@@ -161,7 +161,11 @@ def active(goal):
 def rank_weights(goal):
     config = goal.get("prescreen", {})
     index = config.get("active", 0)
-    return config["variants"][index - 1].get("rank_weights") if index else None
+    variants = config.get("variants")
+    # Built-in variants use priority order, including the one that swaps the first two items.
+    if not index or variants is None:
+        return None
+    return variants[index - 1].get("rank_weights")
 
 
 def rank_passed(rows, weights=None):

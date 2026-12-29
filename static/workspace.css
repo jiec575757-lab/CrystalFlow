@@ -111,6 +111,23 @@
 .project-metrics small{font-size:12px;white-space:nowrap;margin-left:8px}
 .project-metrics b{font-size:19px;font-weight:500;color:#9b5709}
 .project-metrics .ok,.rounds .ok{color:var(--green)}
+.round-choice{border-block:1px solid var(--line);padding:15px 0;margin:0 0 16px}
+.round-choice label,.selection-label{font-weight:500;font-size:14px;color:var(--deep)}
+.round-choice select{display:block;width:100%;max-width:100%;min-width:0;margin-top:9px;text-overflow:ellipsis}
+.round-choice .small,.choice-review .small{font-size:12px;line-height:1.75;overflow-wrap:anywhere}
+.round-choice .project-metrics,.choice-review .project-metrics{margin-bottom:6px}
+.decision-actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 8px}
+.decision-actions button{flex:auto}
+.selection-label{padding:10px 0;border-top:1px solid var(--line)}
+.pick-version{margin-left:10px;font-size:12px}
+.pick-version[aria-pressed=true]{color:var(--deep);text-decoration:underline;text-underline-offset:4px}
+.choice-review{font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.choice-review h3{margin:12px 0 6px;font-size:15px;color:var(--deep)}
+.choice-review .plan-target{padding-block:7px}
+.choice-review .plan-target>div:last-child{text-align:right}
+#content:has(.choice-review){padding-bottom:0}
+.choice-review .actions{position:sticky;bottom:0;justify-content:flex-end;margin-top:12px;padding:14px 0;background:white;border-top:1px solid var(--line)}
+.choice-review .plan-note{padding:9px 12px}
 .rounds{margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
 .rounds summary{cursor:pointer;font-size:13px;color:var(--deep)}
 .rounds>summary{font-size:14px;font-weight:500}

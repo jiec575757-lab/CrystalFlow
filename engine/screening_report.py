@@ -356,8 +356,13 @@ def report(goal, selected, rows, queue, seconds, stages=None, checkpoint=None, p
     if "pilot" in provenance:
         proof = provenance["pilot"]
         m = proof["metrics"]
-        lines += [f"**建池前典型材料测试通过**　共测试 {proof['attempts']} 版，"
-                  f"通过版正对照入围 {m['positive_shortlisted']}/{m['positives']}，"
+        heading = "建池前典型材料测试通过"
+        if proof.get("selected_from"):
+            q = proof["quality"]
+            heading = f"人工选定 {proof['selected_from']} · 探索性正式筛选"
+            lines += [f"固定方案复核　{q['verdict']}。{'、'.join(q['reasons'])}", ""]
+        lines += [f"**{heading}**　共测试 {proof['attempts']} 版，"
+                  f"正对照入围 {m['positive_shortlisted']}/{m['positives']}，"
                   f"负对照入围 {m['negative_shortlisted']}/{m['negatives']}，"
                   f"测试集压缩率 {prescreen.percent(m.get('compression'))}。"
                   f"典型材料测试运行 ID `{proof['run_id']}`。"

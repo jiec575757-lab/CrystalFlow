@@ -12,6 +12,8 @@ from zipfile import ZipFile
 import access
 import app as site
 import archive_sync
+import project_runs
+import validation
 
 
 class PlatformTests(unittest.TestCase):
@@ -89,6 +91,93 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(access.quota(1)["remaining"], 0)
         with self.assertRaises(ValueError):
             access.admit(1, "work3")
+
+    def test_choose_previous_round_requires_matching_preview_and_one_submission(self):
+        self.register("operator")
+        self.enterContext(patch.object(site, "READY", True))
+        folder = access.workspace(1) / "work1"
+        folder.mkdir()
+        state = dict(name="Example", status="blocked", phase="paused", round="r24", revision=5,
+                     messages=[], validation={"status": "reserved"}, automation={"rounds": 6})
+        project_runs.atomic(folder / ".studio.json", state)
+        card = dict(name="Example", pool={}, controls=[], targets=[dict(alias="gap", min=3)],
+                    max_candidates=100, shortlist=10, prescreen=dict(max_trials=1, variants=[]))
+        choice = dict(source="r10/v01", confirmation="preview", quality={"status": "incomplete"})
+        self.enterContext(patch.object(validation, "historical", return_value=(card, choice)))
+        self.enterContext(patch.object(project_runs.planner, "validate"))
+        submit = self.enterContext(patch.object(project_runs.jobs, "submit"))
+        self.enterContext(patch.object(project_runs, "active", {}))
+        route = "/api/workspace/work1"
+        remaining = access.quota(1)["remaining"]
+        preview = self.get(route + "?report=choice&round=r10&trial=v01").get_json()
+        self.assertEqual(preview["source"], "r10/v01")
+        data = dict(action="select_screen", round="r10", trial="v01", revision=preview["revision"],
+                    confirmation="outdated", card={"targets": []})
+        self.assertEqual(self.send(route, data).status_code, 400)
+        self.assertEqual(project_runs.read(folder / ".studio.json"), state)
+        self.assertEqual(access.quota(1)["remaining"], remaining)
+        data["confirmation"] = preview["confirmation"]
+        result = self.send(route, data)
+        self.assertEqual(result.status_code, 202)
+        saved = result.get_json()
+        self.assertEqual(saved["round"], "r25")
+        self.assertEqual(saved["selection"], choice)
+        self.assertEqual(saved["card"]["targets"], card["targets"])
+        self.assertIsNone(saved["approved"])
+        self.assertNotIn("validation", saved)
+        self.assertEqual(self.send(route, data).status_code, 409)
+        submit.assert_called_once()
+        self.assertEqual(access.quota(1)["remaining"], remaining - 1)
+
+    def test_only_original_pilots_can_be_selected(self):
+        folder = access.STATE / "work1"
+        run = folder / "rounds/r10"
+        (run / "pilot").mkdir(parents=True)
+        project_runs.atomic(run / "pilot/pilot.json", dict(attempts=[dict(trial="v01")]))
+        for version in ("blind", "screen", "v02", None):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                validation.historical(folder, "r10", version)
+        project_runs.atomic(run / "selection.json", dict(source="r09/v01"))
+        with self.assertRaisesRegex(ValueError, "原始经典材料测试"):
+            validation.historical(folder, "r10", "v01")
+
+    def test_derived_pilot_reuses_defaults_in_a_fresh_pool(self):
+        run = access.STATE / "work1/rounds/r01"
+        path = str(run / "pool/pool.json")
+        card = dict(candidates=path, targets=[dict(alias="gap", min=4)], prescreen={"active": 1})
+        fixed = validation.replay_card(card, run, "放宽初筛边界 10%")
+        self.assertEqual(fixed["candidates"], "pool/pool.json")
+        self.assertEqual(fixed["prescreen"], {"active": 1, "max_trials": 1})
+        self.assertEqual(validation.prescreen.active(fixed)[1][0]["min"], 3.6)
+        self.assertIsNone(validation.prescreen.rank_weights(fixed))
+        self.assertEqual(card["candidates"], path)
+        with self.assertRaises(ValueError):
+            validation.replay_card(card, run.parent / "r02", "放宽初筛边界 10%")
+        with self.assertRaises(ValueError):
+            validation.replay_card(card, run, "原始判据")
+
+    def test_optimization_pauses_before_blind_and_screen(self):
+        state = dict(approved={"profile": "baseline"},
+                     automation=dict(optimize_only=True, rounds=1, study={"observations": []}))
+        worker = project_runs.ProjectRun(access.STATE, None, state, object())
+        self.enterContext(patch.object(worker, "prepare"))
+        blind = self.enterContext(patch.object(worker, "blind_test"))
+        screen = self.enterContext(patch.object(worker, "screen"))
+        with self.assertRaises(project_runs.Handoff):
+            worker.automatic()
+        blind.assert_not_called()
+        screen.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "独立盲测"):
+            validation.verify(access.STATE, {"validation": {"status": "reserved"}}, None)
+
+    def test_manual_selection_still_requires_identifiable_controls(self):
+        positive = dict(role="positive", evaluated=True)
+        negative = dict(role="negative", evaluated=True)
+        pending = dict(role="negative", evaluated=False, outcome="prediction")
+        validation.pilot.check_exploratory(dict(controls=[positive, negative, pending]))
+        for controls in ([positive, pending], [negative], [positive, negative, dict(pending, outcome="missing")]):
+            with self.subTest(controls=controls), self.assertRaises(ValueError):
+                validation.pilot.check_exploratory(dict(controls=controls))
 
     def activate(self):
         path = access.STATE / "activation.txt"

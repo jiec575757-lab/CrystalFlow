@@ -98,13 +98,14 @@ def trial_history(folder):
     logs = (folder / "rounds").glob("r*/pilot/pilot.json")
     for path in sorted(logs, key=lambda p: int(p.parent.parent.name[1:])):
         run = path.parent.parent
+        replay = (run / "selection.json").is_file()
         decision = read(run / "decision.json") if (run / "decision.json").exists() else {}
         for trial in read(path)["attempts"]:
             history.append(dict(round=run.name, trial=trial["trial"], profile=trial["profile"],
                                 weights=trial["weights"], quality=trial["quality"],
                                 change=decision.get("label"), reason=decision.get("reason"),
                                 engine=decision.get("engine"), development="params" in decision,
-                                problems=list(trial["problems"])))
+                                replay=replay, problems=list(trial["problems"])))
         blind = run / "blind/pilot.json"
         if blind.is_file() and (attempts := read(blind)["attempts"]):
             attempt = attempts[0]

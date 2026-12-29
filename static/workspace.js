@@ -273,6 +273,73 @@ function assessment(q) {
     <small>${sign} ${pct(q.limits[bound])}</small></div>`).join('')}</div>`
 }
 
+const selectable=r=>!r.replay&&/^v\d+$/.test(r.trial)
+const versionKey=r=>r.round+'/'+r.trial
+
+function decisionPanel(trials,selected) {
+  const options=trials.map(r=>[versionKey(r),`${r.round} · ${r.trial}　${r.change||r.profile}`])
+  return `<section class="round-choice" aria-label="经典材料测试决策">
+    <label for="select-version">选择已测方案</label>
+    <select id="select-version">${chosen(options,selected)}</select>
+    <div id="version-summary" aria-live="polite"></div>
+    <div class="decision-actions">
+      <button class="btn" id="optimize-more">${icon('refresh',15)} 继续优化</button>
+      <button class="btn primary" id="review-version">下一步 · 确定方案 ${icon('arrow',15)}</button>
+    </div>
+    <p class="small">继续优化沿用当前项目设置，完成后停在选版。确定方案可按所选版本正式筛选。</p>
+  </section>`
+}
+
+function versionSummary(r) {
+  const q=r.quality
+  return `<div class="evaluation-label">${esc(versionKey(r))} · ${esc(q.verdict)}　${esc(q.reasons.join('、'))}</div>
+    ${assessment(q)}<p class="small">${esc(r.weights.join(' · '))}　入围 ${q.shortlisted} / ${q.total}</p>`
+}
+
+function reviewVersion(plan,aliases,submit) {
+  const {source,quality:q,pool:p,controls:c,rank_weights:shares}=plan
+  const label=source.replace('/',' · ')
+  const group=(key,name)=>{
+    const pending=q.groups?.[key]?.pending
+    return name+' '+c[key]+(pending?'（待核 '+pending+'）':'')
+  }
+  const ranking=plan.targets.filter(t=>'prefer' in t)
+    .map((t,i)=>esc(t.alias)+(shares?' '+pct(shares[i]):'')).join(shares?' · ':' → ')
+  modal('确定方案 · '+label,`<div class="choice-review">
+    <p class="plan-note">按 ${esc(label)} 固定复核一次后建池，正式结果另存为探索性筛选。报告保留原验收结论和待核项。</p>
+    <h3>经典材料测试</h3>
+    ${assessment(q)}
+    <p>${esc([q.verdict,...q.reasons].join(' · '))}　独立盲测 ${esc(plan.blind)}</p>
+    <p class="small">${esc(group('positive','正对照'))}　${esc(group('negative','负对照'))}　参照 ${c.total-c.positive-c.negative}　入围 ${q.shortlisted} / ${q.total}</p>
+    <h3>候选池筛选</h3>
+    <p>${esc(p.allow?.join(' ')||'所有元素')}${p.contains?.length?' · 必含 '+esc(p.contains.join(' ')):''}</p>
+    <p class="small">每胞 ≤ ${p.max_atoms} 原子 · 最多 ${num(plan.max_candidates)} 个 · 几何检查与去重</p>
+    <h3>多目标筛选</h3>
+    ${plan.targets.map(t=>{
+      const original=plan.original.find(row=>row.alias===t.alias)
+      const changed=original&&ruleText(original)!==ruleText(t)
+      return `<div class="plan-target"><div>${esc(aliases[t.alias]?.property||t.alias)}
+        <small>${esc(plan.models[t.alias])} · ${esc(t.alias)}</small></div>
+        <div><strong>${esc(ruleText(t))}</strong>${changed?`<small>原目标　${esc(ruleText(original))}</small>`:''}</div></div>`
+    }).join('')}
+    <p class="small">${ranking?(shares?'加权排序　':'依次排序　')+ranking+' · ':''}取前 ${num(plan.shortlist)} 名</p>
+    <div class="actions"><button class="btn" id="cancel-version">返回选版</button>
+      <button class="btn primary" id="confirm-version">用 ${esc(label)} 正式筛选</button></div>
+  </div>`)
+  $('#cancel-version').onclick=()=>$('#drawer').close()
+  const button=$('#confirm-version')
+  button.onclick=async()=>{
+    button.disabled=true
+    try{
+      await submit()
+      $('#drawer').close()
+    }catch(err){
+      button.disabled=false
+      notify(err.message)
+    }
+  }
+}
+
 function history(state) {
   const rows=state.history||[]
   if(!rows.length)return ''
@@ -280,10 +347,11 @@ function history(state) {
     <div class="round-table"><table><thead><tr><th>轮次与方案</th><th>召回</th><th>负入围</th><th>压缩</th></tr></thead>
     <tbody>${rows.slice().reverse().map(r=>{
       const q=r.quality, formal=r.trial==='screen'
-      const stage=formal?'正式':r.trial==='blind'?'盲测':r.development?'开发':r.trial
+      const stage=formal?'正式':r.trial==='blind'?'盲测':r.replay?'固定复核':r.development?'开发':r.trial
       const label=r.change||r.profile
       return `<tr><td><button class="text" data-round="${esc(r.round)}" data-trial="${esc(r.trial)}">
         ${esc(r.round)} · ${esc(stage)} ${icon('arrow',12)}</button>
+        ${!working(state)&&!done(state)&&selectable(r)?`<button class="text pick-version" data-pick="${esc(versionKey(r))}" aria-label="选用 ${esc(versionKey(r))}">选用</button>`:''}
         <span>${esc(label)}</span>
         ${q.status==='incomplete'?'<span class="miss">对照或预测待核</span>':''}
         ${!formal?`<details><summary>权重与决策依据</summary>
@@ -311,7 +379,8 @@ function summary(state,aliases) {
   const applied=state.effective?.targets
   const shares=state.rank_weights
   const changed=applied&&(shares||JSON.stringify(applied)!==JSON.stringify(state.card.targets))
-  return `<div class="sectionhead"><h2>${done(state)?'筛选方案':'人工调整'}</h2>
+  const heading=done(state)?'筛选方案':state.round&&state.pilot&&!showProposal?'人工调整 · '+esc(state.round):'人工调整'
+  return `<div class="sectionhead"><h2>${heading}</h2>
       ${editable?'<button class="text" id="edit-plan">'+icon('tune',16)+(showProposal?' 编辑建议':' 编辑方案')+'</button>':''}
       ${state.auto_running&&!state.publishing?`<button class="btn" id="pause-run" ${state.pause_requested?'disabled':''}>${state.pause_requested?'等待暂停':'暂停并接管'}</button>`:''}</div>
     ${active?`<p class="small">${state.publishing?'正在核验正式结果和报告。':state.auto_running?'暂停后可接管，当前步骤会先执行完毕。':'当前方案正在计算。'}</p>`:''}
@@ -453,11 +522,11 @@ export function workspace(bench,session) {
     select.disabled=true
     provider.disabled=true
     const waiting=$('#request-status',body)
-    const tools=$$('button,textarea,#optimizer',body).filter(el=>!el.disabled)
+    const tools=$$('button,textarea,#optimizer,#select-version',body).filter(el=>!el.disabled)
     for(const el of tools)el.disabled=true
     $('#new-run',bench).disabled=true
-    if(['interpret','message','auto'].includes(data.action))data.provider=provider.value
-    if(data.action==='auto')data.optimizer=$('#optimizer',body).value
+    if(['interpret','message','auto','optimize'].includes(data.action))data.provider=provider.value
+    if(['auto','optimize'].includes(data.action))data.optimizer=$('#optimizer',body).value
     if(waiting)waiting.textContent=data.action==='mp_plan'?'正在按当前条件核对本地 MP 数据与可达晶相…':data.provider?'正在处理需求并核对模型与 MP 对照…':'正在更新方案…'
     try{
       const updated=await api('workspace/'+state.id,{...data,revision:state.revision})
@@ -509,6 +578,8 @@ export function workspace(bench,session) {
     const auto=state.automation
     const gate=state.validation
     const q=state.final||gate?.quality||state.pilot
+    const trials=active||finished?[]:(state.history||[]).filter(selectable).reverse()
+    const selected=same&&$('#select-version',body)?.value||state.selection?.source
     const optimizer=(same&&$('#optimizer',body)?.value)||auto?.optimizer||'tpe'
     const previous=$('.messages',body)
     const reading=same&&previous&&previous.scrollHeight-previous.clientHeight-previous.scrollTop>30
@@ -517,7 +588,7 @@ export function workspace(bench,session) {
     const collapsed=same&&$('.rounds',body)?.open===false
     const progress=auto?`${active?'本次':'上次'} ${auto.rounds} / ${assistant.max_rounds} 轮${auto.provider==='cmsg'?' · API '+auto.calls+' 次':''}`:''
     const sealed=['failed','invalid','insufficient'].includes(gate?.status)||!!(gate&&state.final)
-    const runText=auto?.message?'重试需求并运行':sealed?'提交新需求':state.approved?(gate&&gate.status!=='passed'?'继续独立盲测':'继续正式筛选'):state.pilot?'继续自动优化':'全自动运行'
+    const runText=auto?.message?'重试需求并运行':sealed?'提交新需求':state.approved?(gate&&gate.status!=='passed'?'继续独立盲测':'继续正式筛选'):state.pilot?'恢复全自动运行':'全自动运行'
     const hint=gate?'留空续用冻结方案和开发记录，输入新条件将重新拟定方案和对照。':state.pilot?'留空沿用已测方案，输入新条件将重新拟定方案和对照。':
       state.proposal?'留空直接采用建议，也可输入修改要求。':'输入筛选需求或新增条件，留空按当前方案运行。'
     body.innerHTML=track(state)+`<div class="workspace-grid"><section class="panel dialogue">
@@ -527,7 +598,9 @@ export function workspace(bench,session) {
         ${progress?`<span class="small">${progress}</span>`:''}</div>
       ${studySummary(state)}
       <div class="messages" aria-live="polite">${state.messages.map(m=>`<div class="bubble ${m.role}"><small>${m.role==='user'?'你':esc(m.engine||'本机规则助手')}</small><p>${esc(m.text)}</p></div>`).join('')}</div>
-      ${q?`<div class="evaluation-label">${esc(state.round)} · ${state.final?'正式筛选':gate?.quality?'独立盲测':gate?'开发回测':'典型材料测试'}　${esc(q.verdict)}</div>${assessment(q)}`:''}
+      ${state.selection?`<p class="selection-label">人工选定 ${esc(state.selection.source)} → ${esc(state.round)} · 探索性正式筛选</p>`:''}
+      ${q&&(!trials.length||state.final||gate?.quality)?`<div class="evaluation-label">${esc(state.round)} · ${state.final?'正式筛选':state.selection?'固定复核':gate?.quality?'独立盲测':gate?'开发回测':'典型材料测试'}　${esc(q.verdict)}</div>${assessment(q)}`:''}
+      ${trials.length?decisionPanel(trials,selected):''}
       ${active?`<p class="active-run" role="status">${state.pause_requested?'已请求暂停，等待当前步骤结束。':esc(state.phase)+' · 可离开页面'}</p>`:finished?`<div class="actions finished">
         <button id="see-report" class="btn primary">查看完整报告</button><a class="btn" href="/api/projects/${id}/download/bundle">下载结构包</a><a class="text" href="#projects/${id}">项目库 ${icon('arrow',15)}</a></div>`:
       `<form id="send-message"><textarea aria-label="项目对话" placeholder="${sealed?'本研究已封存。输入新需求或在右侧修改方案，重新预留独立盲组。':hint}" maxlength="3000">${esc(draft||'')}</textarea>
@@ -554,6 +627,39 @@ export function workspace(bench,session) {
     }else if(state.auto_running&&!state.publishing){
       $('#pause-run',body).onclick=()=>act({action:'pause',session:auto.id})
     }else if(!active){
+      if(trials.length){
+        const picker=$('#select-version',body)
+        const panel=$('#version-summary',body)
+        picker.onchange=()=>{
+          panel.innerHTML=versionSummary(trials.find(r=>versionKey(r)===picker.value))
+          $$('[data-pick]',body).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pick===picker.value)))
+        }
+        picker.onchange()
+        $$('[data-pick]',body).forEach(b=>b.onclick=()=>{
+          picker.value=b.dataset.pick
+          picker.onchange()
+          picker.focus({preventScroll:true})
+          picker.closest('section').scrollIntoView({block:'center'})
+        })
+        $('#optimize-more',body).onclick=()=>act({action:'optimize'})
+        const next=$('#review-version',body)
+        next.onclick=async()=>{
+          const [round,trial]=picker.value.split('/')
+          const params=new URLSearchParams({report:'choice',round,trial})
+          next.disabled=true
+          try{
+            const plan=await api(`workspace/${id}?${params}`)
+            if(closed||state.id!==id||picker.value!==plan.source)return
+            if(plan.revision!==state.revision){
+              await open(id)
+              throw Error('项目状态已更新，请重新核对方案。')
+            }
+            reviewVersion(plan,session.aliases,()=>change({action:'select_screen',round,trial,confirmation:plan.confirmation}))
+          }catch(err){
+            notify(err.message)
+          }finally{next.disabled=false}
+        }
+      }
       const edit=(adopt=false,base=state.card)=>{
         const view=adopt?state:{...state,proposal:null,card:base}
         editPlan(view,session.aliases,(card,action)=>change({action,card,adopt}))

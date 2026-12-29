@@ -96,7 +96,7 @@ function demonstration(data,main,arg) {
     </section></div>
     <section class="panel bo-note"><h2>从开发回测到正式筛选</h2>
       <p>教学样例只演示开发组选点，分数来自两列固定的合成数据。实际项目会先按化学式预留盲组，基线未达标时再探索兼容模型、建议阈值和排序权重。用户指定的物理指标、入围名额和三项验收线固定。</p>
-      <p>通过开发回测后，冻结方案并在独立盲组验收一次。样本不足或盲测未过时暂停建池。<a class="link" href="#guide/3">查看三项指标与验收规则 ${icon('arrow',15)}</a></p>
+      <p>全自动运行通过开发回测后，冻结方案并在独立盲组验收一次。也可继续优化，或选定历史版本开展探索性正式筛选。<a class="link" href="#guide/3">查看三项指标与验收规则 ${icon('arrow',15)}</a></p>
     </section></div>`
 }
 

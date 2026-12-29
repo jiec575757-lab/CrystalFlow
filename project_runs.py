@@ -72,13 +72,16 @@ def ratios(q):
 
 def round_summary(folder):
     lines = []
-    for item in sorted((folder / "rounds").glob("r*/pilot/pilot.json")):
+    logs = (folder / "rounds").glob("r*/pilot/pilot.json")
+    for item in sorted(logs, key=lambda path: int(path.parent.parent.name[1:])):
         pilot = read(item)
         if not pilot["attempts"]:
             continue
         run = item.parent.parent
         blind = run / "blind/pilot.json"
         line = f"- {run.name}　前测 {len(pilot['attempts'])} 版，"
+        if (run / "selection.json").is_file():
+            line = f"- {run.name}　人工选定 {read(run / 'selection.json')['source']}，固定复核"
         line += "通过" if pilot["passed"] else "未通过"
         if (run / "decision.json").exists():
             decision = read(run / "decision.json")
@@ -119,6 +122,10 @@ def publish(folder, run, state, run_id):
     if not run_id or run_id != result["run_id"]:
         raise ValueError("正式计算记录与项目快照不一致。")
     quality = result["review"]["quality"]
+    choice = state.get("selection")
+    if choice and (result["provenance"]["pilot"].get("selected_from") != choice["source"]
+                   or all(c["status"] == "review" for c in result["candidates"])):
+        raise ValueError("正式结果与人工选定的版本不符，或全部候选待核。")
     report = (out / "report.md").read_text()
     if re.findall(r"^## (.+)$",report,re.M) != HEADINGS:
         raise ValueError("统一筛选报告章节不齐。")
@@ -133,7 +140,15 @@ def publish(folder, run, state, run_id):
         report = report.replace("## 5 筛选结果\n", "## 5 筛选结果\n\n" + table + "\n", 1)
         report = report.replace("## 6 补充说明\n", "## 6 补充说明\n\n" + note + "\n", 1)
         atomic(out / "report.md", report)
-    if quality["status"] != "passed":
+    if choice and "### 人工选定方案" not in report:
+        source = choice["quality"]
+        note = (f"### 人工选定方案\n\n{choice['source']} → {run.name}，探索性正式筛选。"
+                f"原前测 {ratios(source)}。{source['verdict']}。{'、'.join(source['reasons'])}\n\n"
+                f"所选版本独立盲测　{choice['blind']}。固定复核 {ratios(state['pilot'])}。"
+                f"正式筛选三项指标按实际候选池另计。原前测结果 SHA-256 为 {choice['results_sha256']}。\n")
+        report = report.replace("## 6 补充说明\n", "## 6 补充说明\n\n" + note + "\n", 1)
+        atomic(out / "report.md", report)
+    if quality["status"] != "passed" and not choice:
         state.update(status="blocked", phase="正式筛选需调整", final=quality, approved=None)
         say(state, f"正式筛选提交 {quality['total']} 个，入围 {len(queue)} 个。{ratios(quality)}。"
                    f"{quality['verdict']}，{'、'.join(quality['reasons'])}。本轮诊断报告已保存。")
@@ -145,7 +160,8 @@ def publish(folder, run, state, run_id):
         columns = ("id", "rank", "formula", "sha256", "cif", "mp", "predictions")
         selected = [{k: row[k] for k in columns if k in row} for row in expected]
         summary = dict(run_id=run_id, quality=quality, candidates=selected)
-        for name, value in (("queue", queue), ("results", summary), ("goal", state["card"])):
+        goal = read(run / ("goal.json" if choice else "pilot/approved.json"))
+        for name, value in (("queue", queue), ("results", summary), ("goal", goal)):
             z.writestr(name + ".json", json.dumps(value, ensure_ascii=False, indent=2))
         z.writestr("report.md", portable_report(report, {row["cif"] for row in queue}))
         for rank,row in enumerate(queue,1):
@@ -162,12 +178,14 @@ def publish(folder, run, state, run_id):
     report = re.sub(r"\]\((?!https?://|#|/)([^)]+)\)",lambda m:"]("+prefix+m[1]+")",report)
     report += f"\n[入围结构包]({prefix}入围结构.zip)\n"
     atomic(folder / "统一筛选报告.md",report)
-    state.update(status="complete", final=quality, run_id=result["run_id"], phase="已核验并归档")
+    phase = "探索性筛选已归档" if choice else "已核验并归档"
+    state.update(status="complete", final=quality, run_id=result["run_id"], phase=phase)
     say(state, f"正式筛选完成。提交 {quality['total']} 个，入围 {len(queue)} 个。{ratios(quality)}。"
                f"{quality['verdict']}。六节报告和结构包已归档。")
+    label, card = ("人工选定的方案", "goal.json") if choice else ("通过的方案", "pilot/approved.json")
     return f"# {state['name']}\n\n{state['card']['context']['background']}\n\n" + (
         f"应用场景　{state['card']['context']['application']}\n\n目标　{state['card']['context']['objective']}\n\n"
-        f"[最终报告](统一筛选报告.md) · [通过的方案]({run.relative_to(folder)}/pilot/approved.json)\n")
+        f"[最终报告](统一筛选报告.md) · [{label}]({run.relative_to(folder)}/{card})\n")
 
 
 def suggest(result, public_db, folder=None, previous=None):
@@ -195,6 +213,22 @@ def reset_scores(state):
     state.update(pilot=None, approved=None, trials=None, final=None, retry=None)
     state.pop("effective", None)
     state.pop("rank_weights", None)
+    state.pop("selection", None)
+
+
+def select_plan(folder, state, data):
+    card, choice = validation.confirm(folder, data.get("round"), data.get("trial"), data.get("confirmation"))
+    base = deepcopy(card)
+    base.pop("prescreen")
+    planner.validate(base, require_ready=True)
+    if base["name"] != state["name"]:
+        raise ValueError("方案与当前项目名称不符。")
+    reset_scores(state)
+    for key in ("validation", "automation", "analysis", "proposal", "saved_proposal"):
+        state.pop(key, None)
+    state.update(selection=choice, card=base, effective=dict(base, targets=prescreen.active(card)[1]),
+                 rank_weights=prescreen.rank_weights(card), round=f"r{int(state['round'][1:])+1:02d}")
+    say(state, f"选定 {choice['source']}，按该版模型、判据、对照和排序执行探索性正式筛选。", "user")
 
 
 class Handoff(Exception):
@@ -239,6 +273,8 @@ class ProjectRun:
             env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
             env.pop("CMSG_API_KEY", None)
             cmd = [sys.executable, "-B", str(SCRIPTS / "screen.py"), card, flag, target, "--db", str(self.database)]
+            if self.state.get("selection") and flag != "--pilot":
+                cmd.extend(["--selected-from", self.state["selection"]["source"]])
             with subprocess.Popen(cmd, cwd=self.run, env=env, stdout=log, stderr=subprocess.STDOUT,
                                   start_new_session=True) as proc:
                 try:
@@ -318,12 +354,42 @@ class ProjectRun:
                    f"{used} · {trial['profile']}。{note}", engine="本机 Skill")
         atomic(self.run / "round.md", f"# {state['name']} · {self.run.name}\n\n{state['messages'][-1]['text']}\n\n[前测记录](pilot/report.md)\n")
 
+    def replay_selection(self):
+        choice = self.state["selection"]
+        number, version = choice["source"].split("/")
+        card, _ = validation.confirm(self.folder, number, version, choice["confirmation"])
+        self.run.mkdir(parents=True, exist_ok=True)
+        for filename, value in (("selection.json", choice), ("goal.json", card)):
+            path = self.run / filename
+            if path.exists() and read(path) != value:
+                raise ValueError("接续记录与选定版本不一致。")
+            if not path.exists():
+                atomic(path, value)
+        self.checkpoint("screening", f"固定复核 {choice['source']} · 单版测试")
+        if not (self.run / "pilot/pilot.json").is_file():
+            if (self.run / "pilot").exists():
+                raise ValueError("固定复核曾中断，请重新选择原方案，在新轮次复核。")
+            # A completed pilot can return a nonzero exit code for an unmet quality threshold.
+            self.execute("goal.json", "--pilot", "pilot")
+        if not (self.run / "pilot/pilot.json").is_file():
+            raise ValueError("固定复核未完成，请检查所选模型与项目快照。")
+        quality = validation.check_replay(self.run, choice, card)
+        self.state.update(pilot=quality, trials=1)
+        note = f"人工选定 {choice['source']}，固定复核 {ratios(quality)}。{quality['verdict']}。"
+        if not (self.run / "round.md").exists():
+            say(self.state, note, engine="探索性正式筛选")
+            atomic(self.run / "round.md", f"# {self.state['name']} · {self.run.name}\n\n{note}\n\n[固定复核](pilot/report.md)\n")
+
     def screen(self):
         self.retry = "screen"
-        card = "pilot/approved.json"
-        if not (self.run / card).is_file() or not read(self.run / "pilot/pilot.json")["passed"]:
-            raise ValueError("本轮缺少已通过的典型材料测试。")
-        validation.verify(self.run, self.state, self.database)
+        if self.state.get("selection"):
+            self.replay_selection()
+            card = "goal.json"
+        else:
+            card = "pilot/approved.json"
+            if not (self.run / card).is_file() or not read(self.run / "pilot/pilot.json")["passed"]:
+                raise ValueError("本轮缺少已通过的典型材料测试。")
+            validation.verify(self.run, self.state, self.database)
         if not (self.run / "pool/pool.json").is_file():
             self.checkpoint("screening", "核验前测记录 · 公共库取材")
             if self.execute(card, "--build-pool", "pilot"):
@@ -509,7 +575,9 @@ class ProjectRun:
         self.prepare()
         session, state = self.auto, self.state
         while True:
-            if state.get("approved"):
+            if session.get("optimize_only") and session["rounds"] and state.get("approved"):
+                raise Handoff("发现通过前测的方案。可继续优化，或选定已测版本开展正式筛选。")
+            if state.get("approved") and not session.get("optimize_only"):
                 if session.get("study"):
                     self.blind_test()
                 self.screen()
@@ -590,7 +658,7 @@ def register(app, root, public_db, render_report):
 
     def start(folder, state, action, provider="local", message=None, optimizer="tpe"):
         """Called under state_lock. Persist ownership before returning control to the browser."""
-        automatic = action == "auto"
+        automatic = action in ("auto", "optimize")
         if automatic:
             if optimizer not in ("tpe", "stepwise"):
                 raise ValueError("请选择贝叶斯优化或逐项调整。")
@@ -607,6 +675,15 @@ def register(app, root, public_db, render_report):
             previous = state.get("automation", {})
             if automatic:
                 session = dict(id=state["revision"]+1, provider=provider, optimizer=optimizer, rounds=0, calls=0)
+                if state.get("selection"):
+                    reset_scores(state)
+                if action == "optimize":
+                    session["optimize_only"] = True
+                    previous.pop("message", None)
+                    if state.get("validation", {}).get("status", "reserved") != "reserved" or state.get("final"):
+                        previous = {}
+                        state.pop("validation", None)
+                        reset_scores(state)
                 if optimizer != previous.get("optimizer", "stepwise"):
                     previous = {}
                 for key in ("message", "policy", "tested", "scores", "references", "next", "study"):
@@ -696,6 +773,12 @@ def register(app, root, public_db, render_report):
         if not number or not re.fullmatch(r"r[0-9]+", number):
             abort(404)
         run = folder / "rounds" / number
+        if report == "choice":
+            design, choice = validation.historical(folder, number, request.args.get("trial"))
+            return jsonify(**choice, revision=state["revision"], pool=design["pool"],
+                           targets=prescreen.active(design)[1], original=design["targets"],
+                           rank_weights=prescreen.rank_weights(design), controls=validation.counts(design["controls"]),
+                           shortlist=design["shortlist"], max_candidates=design["max_candidates"])
         if report == "screen" and (run / "screen/report.md").is_file():
             return jsonify(html=render_report(run / "screen/report.md"))
         if report in ("pilot", "blind") and (run / report / "pilot.json").is_file():
@@ -796,6 +879,15 @@ def register(app, root, public_db, render_report):
                 return jsonify(error="项目状态已更新，请刷新后核对。"),409
             if state["status"] in RUNNING or state["status"]=="complete":
                 raise ValueError("运行中或已归档的方案只读。")
+            if action == "select_screen":
+                select_plan(folder, state, data)
+                return start(folder, state, "screen")
+            if action == "optimize":
+                if not state.get("round"):
+                    raise ValueError("请先完成一轮经典材料测试。")
+                say(state, "继续优化经典材料测试方案，完成后由我选择。", "user")
+                return start(folder, state, action, data.get("provider", "local"),
+                             optimizer=data.get("optimizer", "tpe"))
             if action == "auto":
                 message = planner.brief(data["message"]) if data.get("message") else ""
                 if re.fullmatch(r"(?:请|帮我)?(?:继续|(?:开始|继续|重新)?(?:全自动|自动)?"
