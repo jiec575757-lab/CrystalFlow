@@ -461,8 +461,7 @@ export function workspace(bench,session) {
   bench.innerHTML=`<div class="workspace-toolbar">
       <div class="project-selector"><select id="switch-project" aria-label="切换本机项目"><option>选择项目</option></select>
       <label class="planner-engine"><span>决策助手</span><select id="planner-provider">${assistants(assistant)}</select></label></div>
-      <div class="actions"><a class="text" href="#lab">${icon('chart',16)} 优化演示</a>
-      <button class="btn primary" id="new-run">${icon('plus',17)} 新建项目</button></div>
+      <div class="actions"><button class="btn primary" id="new-run">${icon('plus',17)} 新建项目</button></div>
     </div><div id="workspace-body"></div>`
   const body=$('#workspace-body',bench),select=$('#switch-project',bench)
   const provider=$('#planner-provider',bench)

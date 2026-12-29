@@ -1,4 +1,4 @@
-/* Account, access gate and the interactive study trace. */
+/* Account, access gate and project observation log. */
 #online { max-width: 150px; overflow: hidden; text-overflow: ellipsis; display: block; white-space: nowrap }
 #online[hidden] { display: none }
 .auth-form { display: grid; gap: 18px }
@@ -11,43 +11,6 @@
 .gate h1 { margin: 15px 0 10px; font-size: 27px }
 .gate p { color: var(--soft) }
 .gate .actions { margin: 26px auto 0; justify-content: center }
-.mini-trace { display: grid; grid-template-columns: repeat(3,1fr); gap: 16px; margin: 17px 0 5px }
-.mini-trace a { display: grid; gap: 5px }
-.mini-trace a:hover small { color: var(--blue) }
-.mini-trace strong { color: var(--deep); font-size: 23px }
-.mini-trace span { height: 5px; border-radius: 2px; background: linear-gradient(to right,#3574bd var(--ratio),#edf1f7 var(--ratio)) }
-.homegrid .sectionhead + p { margin-top: 11px }
-.bo-grid { display: grid; grid-template-columns: minmax(255px,26%) minmax(0,1fr); gap: 22px }
-.bo .rounds { margin: 0; padding: 25px 21px }
-.bo .rounds .small { margin: 6px 0 22px }
-.bo .rounds > a { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; border-radius: 7px; padding: 14px; margin: 5px 0; border: 1px solid transparent }
-.bo .rounds > a span { font-weight: 500 }
-.bo .rounds > a svg { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: #8c9eb2 }
-.bo .rounds > a:hover { background: #f6f9fc }
-.bo .rounds > a.selected { color: var(--deep); border-color: #c5daf9; background: var(--pale) }
-.bo .rounds .subtle { border-top: 1px solid var(--line); padding-top: 19px; margin: 23px 3px 0 }
-.bo .pass { color: var(--green) }
-.bo .review { color: #9a570b }
-.bo-metrics { display: grid; grid-template-columns: repeat(3,1fr); margin: 23px 0 7px; padding: 18px 0; border-block: 1px solid var(--line) }
-.bo-metrics > div { display: grid; gap: 4px; color: var(--soft); padding-left: 12% }
-.bo-metrics > div + div { border-left: 1px solid var(--line) }
-.bo-metrics b { line-height: 1.4; font-size: 27px; letter-spacing: -.5px }
-.bo .sectionhead h3 { margin: 17px 0 }
-.bo-chart { --pos: #2562b4; --neg: #c57132; height: clamp(164px,20vh,260px); margin: 18px 13px 36px 29px; position: relative; display: flex; gap: 2.4%; align-items: flex-end; border-bottom: 1px solid #a6b8d0; background: repeating-linear-gradient(to top,transparent 0, transparent calc(25% - 1px), #e9eff5 calc(25% - 1px), #e9eff5 25%) }
-.bo-chart .score { flex: 1; min-width: 0; position: relative; border-radius: 3px 3px 0 0; background: #c8dbf4; color: var(--pos) }
-.bo-chart .negative { background: #f2dac2; color: #9d5621 }
-.bo-chart .positive.chosen { background: var(--pos) }
-.bo-chart .negative.chosen { background: var(--neg) }
-.bo-chart .score b, .bo-chart .score small { position: absolute; left: 50%; transform: translateX(-50%); font-size: 12px; line-height: 1.5 }
-.bo-chart .score b { bottom: calc(100% + 3px); background: #fff; z-index: 2 }
-.bo-chart .score small { top: calc(100% + 6px) }
-.bo-chart .threshold { position: absolute; width: 100%; border-top: 1.5px dashed #3f5068; z-index: 1; pointer-events: none }
-.bo-chart .threshold span { position: absolute; right: calc(100% + 8px); top: 0; transform: translateY(-55%); font-size: 12px; color: var(--soft) }
-.bo-key { display: flex; gap: 8px 19px; justify-content: center; align-items: center; font-size: 12px; color: var(--soft); flex-wrap: wrap }
-.bo-key span:before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 7px; border-radius: 2px; background: #2562b4 }
-.bo-key span + span:before { background: #c57132 }
-.bo-note { margin-top: 22px }
-.bo-note p { color: var(--soft); line-height: 1.9; margin-top: 10px }
 .observation-log { margin-top: 12px; font-size: 13px }
 .observation-log summary { cursor: pointer; color: var(--blue) }
 .observation-log p { margin: 9px 0; padding-top: 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere }
@@ -56,30 +19,8 @@
   nav { grid-row: 2; grid-column: 1/-1; height: 49px; overflow-x: auto; gap: 22px; justify-content: space-between; scrollbar-width: thin }
   nav a.active:after { bottom: 0 }
 }
-@media (max-width: 850px) {
-  .bo-grid { grid-template-columns: 1fr; gap: 14px }
-  .bo .rounds { display: grid; grid-template-columns: repeat(3,1fr); gap: 7px; padding: 18px }
-  .bo .rounds h2, .bo .rounds p { grid-column: 1/-1 }
-  .bo .rounds .small { margin: 0 0 5px }
-  .bo .rounds .subtle { margin: 4px 0 0; padding-top: 12px; font-size: 13px }
-  .bo .rounds > a { padding: 9px; background: #f7f9fc; display: flex; flex-direction: column }
-  .bo .rounds > a svg { display: none }
-  .bo-note { margin-top: 14px }
-}
 @media (max-width: 560px) {
   #online { max-width: 92px; min-height: 34px; padding: 6px 9px; font-size: 12px }
   .topright { gap: 9px }
   nav { gap: 17px }
-  .bo .rounds > a { padding: 7px; font-size: 12px }
-  .bo .rounds > a small, .bo-chart .score small, .bo-chart .score b, .bo-metrics small { font-size: 10px }
-  .bo .rounds, .bo .bo-readout { padding: 14px 12px }
-  .bo .sectionhead h2 { font-size: 15px }
-  .bo .sectionhead > b { font-size: 12px; white-space: nowrap }
-  .bo-chart { margin-inline: 19px 0; gap: 2% }
-  .bo-chart .threshold span { right: calc(100% + 3px); font-size: 10px }
-  .bo-metrics { margin-top: 16px; padding: 13px 0 }
-  .bo-metrics > div { padding: 0 2px; text-align: center; font-size: 11px }
-  .bo-metrics b { font-size: 19px }
-  .mini-trace { gap: 7px }
-  .mini-trace strong { font-size: 19px }
 }

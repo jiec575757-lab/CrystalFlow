@@ -226,7 +226,7 @@ def identity():
 def http_error(exc):
     messages = {400: "请核对输入格式。", 401: "请使用受邀账号登录。", 403: "请求来源无效。",
                 404: "未找到该资源。", 413: "提交内容过长。", 429: "请求频繁，请稍后再试。",
-                503: "当前仅提供教学演示，尚未挂载模型和材料库。"}
+                503: "当前为预览模式，挂载模型和材料库后可运行筛选。"}
     return jsonify(error=messages.get(exc.code, "请求未完成。")), exc.code
 
 
@@ -402,7 +402,6 @@ def main():
     with (access.STATE / "server.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         access.recover()
-        tutorial.example()
         serve(app, host="127.0.0.1", port=PORT, threads=6, max_request_body_size=96000,
               expose_tracebacks=False, ident="CrystalFlow")
 
