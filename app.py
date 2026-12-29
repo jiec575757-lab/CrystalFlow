@@ -17,7 +17,9 @@ import markdown
 from werkzeug.exceptions import HTTPException
 
 import access
+from administration import management
 import advisor
+import archive_sync
 import autopilot
 import cmsg
 import planner
@@ -26,6 +28,7 @@ import tutorial
 from engine_bridge import ROOT, MODEL, read, materials, models, prescreen
 
 app = Flask(__name__)
+app.register_blueprint(management)
 app.config.update(MAX_CONTENT_LENGTH=96000)
 app.json.ensure_ascii = False
 app.json.sort_keys = False
@@ -72,7 +75,7 @@ def index():
 def bundle_for(folder):
     report = folder / "统一筛选报告.md"
     if report.is_file():
-        for rel in re.findall(r"\]\((rounds/r[0-9]+/(?:revision/)?(?:screen|phase)/入围结构\.zip)\)",report.read_text()):
+        for rel in archive_sync.BUNDLE_LINK.findall(report.read_text()):
             file = (folder / rel).resolve()
             if file.is_relative_to(folder.resolve()) and file.is_file():
                 return file
@@ -80,6 +83,9 @@ def bundle_for(folder):
 
 def project_files():
     result = {}
+    if g.user["admin"]:
+        with access.transaction() as db:
+            result.update(archive_sync.library(db))
     for p in sorted(project_root().glob("work[0-9]*"), key=lambda x: int(x.name[4:]) if x.name[4:].isdigit() else 0):
         if not re.fullmatch(r"work[1-9]\d*", p.name) or not (p / "project.md").is_file():
             continue
@@ -102,7 +108,10 @@ def project_files():
 
 
 def render_report(path):
-    source = path.read_text(encoding="utf-8")
+    return render_markdown(path.read_text(encoding="utf-8"))
+
+
+def render_markdown(source):
     # Local paths and embedded HTML are never served as active links.
     source = re.sub(r"!?\[([^\]]+)\]\((?!https?://)[^)]*\)", r"\1", source)
     html = markdown.markdown(source, extensions=["tables", "fenced_code", "sane_lists"])
@@ -113,7 +122,8 @@ def render_report(path):
     return html.replace("<a href=", '<a target="_blank" rel="noreferrer" href=')
 
 
-PUBLIC = {"home", "static", "summary", "registry", "search", "material", "tutorial_data", "sign_in"}
+PUBLIC = {"home", "static", "summary", "registry", "search", "material", "tutorial_data",
+          "sign_in", "admin_page", "identity"}
 BROWSE = {"registry", "material", "search", "list_runs", "create_run", "inspect_run", "advance"}
 rate_lock = Lock()
 buckets = {}
@@ -204,6 +214,16 @@ def home():
     return app.send_static_file("index.html")
 
 
+@app.get("/admin", strict_slashes=False)
+def admin_page():
+    return app.send_static_file("admin.html")
+
+
+@app.get("/api/auth/me")
+def identity():
+    return jsonify(user=dict(name=g.user["name"], admin=bool(g.user["admin"])) if g.user else None)
+
+
 @app.errorhandler(HTTPException)
 def http_error(exc):
     messages = {400: "请核对输入格式。", 401: "请使用受邀账号登录。", 403: "请求来源无效。",
@@ -214,10 +234,10 @@ def http_error(exc):
 
 @app.post("/api/auth/<action>")
 def sign_in(action):
-    if action not in ("register", "login"):
+    handlers = {"register": access.register, "login": access.login, "activate": access.activate}
+    if action not in handlers:
         abort(404)
-    data = request.get_json()
-    token = access.register(data) if action == "register" else access.login(data)
+    token = handlers[action](request.get_json())
     response = jsonify(ok=True)
     response.set_cookie(access.COOKIE, token, max_age=access.SESSION_SECONDS, httponly=True,
                         secure=g.origin.startswith("https://"), samesite="Lax")
@@ -249,7 +269,7 @@ def summary():
         data = read(REGISTRY)
     user = None
     if g.user:
-        user = dict(name=g.user["name"], quota=access.quota(g.user["id"]))
+        user = dict(name=g.user["name"], admin=bool(g.user["admin"]), quota=access.quota(g.user["id"]))
     return jsonify(user=user, configured=READY, registry=data.get("summary", {}), database=stats,
                    projects=project_files() if user else {}, max_candidates=planner.MAX_CANDIDATES,
                    assistant=dict(available=advisor.available(), model=advisor.ENGINE, max_rounds=autopilot.MAX_ROUNDS,
@@ -334,6 +354,11 @@ def document(project):
     file_id = request.args.get("file")
     if not entry or not any(x["id"] == file_id for x in entry["files"]):
         abort(404)
+    if entry.get("archived"):
+        source = archive_sync.document(project, file_id)
+        if source is None:
+            abort(404)
+        return jsonify(html=render_markdown(source))
     return jsonify(html=render_report(project_root() / project / file_id))
 
 
@@ -344,8 +369,16 @@ def projects():
 
 @app.get("/api/projects/<project>/download/<kind>")
 def download_project(project, kind):
-    if project not in project_files():
+    entry = project_files().get(project)
+    if not entry or kind not in ("report", "bundle"):
         abort(404)
+    if entry.get("archived"):
+        if kind == "bundle":
+            return send_file(BytesIO(archive_sync.bundle(project)), as_attachment=True,
+                             download_name=project + "_入围结构.zip", mimetype="application/zip")
+        report = archive_sync.document(project, archive_sync.REPORT)
+        return send_file(BytesIO(project_runs.portable_report(report).encode()), as_attachment=True,
+                         download_name=project + "_" + archive_sync.REPORT)
     folder = project_root() / project
     file = {"report": folder / "统一筛选报告.md", "bundle": bundle_for(folder)}.get(kind)
     if not file or not file.is_file() or not file.resolve().is_relative_to(folder.resolve()):

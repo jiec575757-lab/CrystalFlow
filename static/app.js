@@ -87,7 +87,7 @@ function route() {
   $$('nav a,#guideLink').forEach(a=>a.classList.toggle('active',a.hash===(name==='lab'&&arg==='live'?'#lab/live':'#'+name)))
   window.scrollTo(0,0)
   if(name==='projects'&&!session.user)return gatedView(session,main,'个人项目库')
-  if(!session.configured&&['models','materials','projects'].includes(name))return gatedView(session,main,'计算资源')
+  if(!session.configured&&['models','materials'].includes(name))return gatedView(session,main,'计算资源')
   dispose=views[name](arg,session,main)
 }
 try {
@@ -95,7 +95,7 @@ try {
   session={...data,tutorial}
   $('#online').textContent=session.user?.name||'登录 / 注册'
   $('#online').onclick=()=>accountPanel(session)
-  if(!session.configured) $('#online').hidden=true
+  if(!session.configured&&!session.user) $('#online').hidden=true
   window.addEventListener('hashchange',route)
   route()
 } catch(error) {

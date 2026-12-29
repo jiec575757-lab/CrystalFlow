@@ -27,10 +27,10 @@ import cmsg
 import mp_plan
 import planner
 import validation
+from archive_sync import HEADINGS
 from engine_bridge import SCRIPTS, prescreen, read
 from pilot import sqlite_controls
 
-HEADINGS = ["1 筛选背景","2 目标和应用场景","3 筛选总材料池","4 筛选流程","5 筛选结果","6 补充说明"]
 RUNNING = {"planning", "testing", "screening"}
 PUBLISHING = "核验结果 · 生成报告"
 state_lock = Lock()

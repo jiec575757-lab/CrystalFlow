@@ -132,8 +132,9 @@ function renderProjects(arg,session,main) {
   const all=session.projects
   const records=Object.entries(all)
   main.innerHTML=`<div class="wrap page">
-    ${head('项目库',`${records.length} 个独立项目 · ${records.reduce((s,[,p])=>s+p.rounds,0)} 轮筛选记录 · 任务书与归档报告`)}
-    <div class="split projects"><aside class="panel">${records.map(([id,p])=>`<a href="#projects/${id}"><span>${esc(p.title)}<small>${esc(id)}　·　${p.rounds} 轮</small></span>${icon('right',15)}</a>`).join('')}</aside>
+    ${head('项目库',`${records.length} 个独立项目 · ${records.reduce((s,[,p])=>s+p.rounds,0)} 轮筛选记录 · 任务书与归档报告`,
+      session.user.admin?'<a class="btn" href="/admin">'+icon('refresh',16)+' 管理项目同步</a>':'')}
+    <div class="split projects"><aside class="panel">${records.map(([id,p])=>`<a href="#projects/${id}"><span>${esc(p.title)}<small>${p.archived?'管理归档 · '+esc(p.source):esc(id)}　·　${p.rounds} 轮</small></span>${icon('right',15)}</a>`).join('')}</aside>
     <section class="panel reading"><div class="readerhead"></div><article class="report"></article></section></div></div>`
   const id=Object.hasOwn(all,arg)?arg:records[0]?.[0]
   if(!id){

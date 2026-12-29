@@ -61,7 +61,9 @@ export async function api(path,body) {
   const response=await fetch('/api/'+path,options)
   if(!response.ok){
     const result=await response.json().catch(()=>({}))
-    throw new Error(result.error||`本地服务返回 ${response.status}，请检查输入与运行记录。`)
+    const error=new Error(result.error||`本地服务返回 ${response.status}，请检查输入与运行记录。`)
+    error.status=response.status
+    throw error
   }
   return response.json()
 }

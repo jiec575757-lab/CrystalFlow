@@ -53,7 +53,29 @@ assets/
 - 本机语言助手可选。将 `CRYSTALFLOW_LLM_HOME` 指向含 `venv/bin/python` 和 `Qwen3-4B-Instruct-2507-Q4_K_M.gguf` 的目录，在该独立环境安装 `llama-cpp-python`。远程 CMSG 接口默认关闭，需运营者显式开启并提供服务端凭据。
 - 注册信息、配额和项目默认存放于 `~/.local/share/crystalflow`。可设置 `CRYSTALFLOW_STATE` 指向私有可写目录。管理员命令、站点和隧道必须使用相同目录。
 
-## 管理邀请与计算额度
+## 网页管理后台
+
+在服务器的私有目录中生成管理员首次登录文件。文件由当前系统用户独占读取，请在仓库外保存。管理员身份只能通过本机命令创建，邀请注册的账号仅有普通计算权限。
+
+```bash
+python access.py bootstrap-admin --name admin --output "$HOME/crystalflow-first-login.txt"
+```
+
+打开[管理后台](http://127.0.0.1:8766/admin#activate)，选择「首次激活」，输入账号和一次性激活码，设置至少 12 个字符的登录密码。激活后用密码登录，可删除该文件。待激活时再次执行命令并指定一个新文件，可使旧码失效。已注册的账号无法通过该命令提权或重置密码。
+
+在服务器启动环境中指定项目根目录和同步清单，再到「项目同步」点击「同步全部」。以下为两个项目的示例。命令行与网页使用同一同步逻辑和状态目录。
+
+```bash
+export CRYSTALFLOW_PROJECT_ROOT="$HOME/crystal-projects"
+export CRYSTALFLOW_SYNC_PROJECTS=work1,work2
+python access.py sync-projects
+```
+
+每个项目是根目录下的 `workN` 子目录，包含 `project.md`、六节 `统一筛选报告.md`、`rounds/rNN/round.md` 和报告中链接的 `入围结构.zip`。导入时核对结构包的 `queue.json`、CIF 编号、路径和 SHA-256。全批校验通过后一次写入私有数据库。重复同步仅更新内容有变化的项目，移出清单的历史归档仍可查阅。归档在管理员项目库中只读展示，独立于个人计算项目和额度。
+
+「账号与邀请」用于签发或撤销单次邀请、停用或恢复普通账号、调整每人 24 小时的计算额度。「计算资源」显示运行和排队任务、CPU、内存及可用的 NVIDIA GPU 数据。
+
+## 命令行管理邀请与计算额度
 
 在服务所在主机执行管理命令。邀请码只显示一次，私下交给一位使用者。账号停用时注销其全部会话。
 
@@ -77,7 +99,7 @@ python quick_tunnel.py
 
 隧道把临时 HTTPS 地址写入状态目录的 `public-origin`。站点按该地址校验请求来源。停止隧道后本机仍可访问，重新启动隧道时地址可能变化。固定域名部署可以设置 `CRYSTALFLOW_ORIGIN` 为完整 HTTPS 来源，并让前置代理保留原始 Host。
 
-访客可以查看模型与材料元数据。项目、报告、计算提交和结构下载要求登录。管理员命令只在服务器本机提供。
+访客可以查看模型与材料元数据。个人项目、报告、计算提交和结构下载要求登录。站点的 `/admin` 页面与平台共用登录会话，管理接口与同步归档均要求管理员权限。
 
 ## 授权
 

@@ -7,6 +7,7 @@ export function accountPanel(session, register=false) {
     modal('计算账号',`<h2>${esc(name)}</h2>
       <p class="subtle">过去 24 小时内还可提交 ${quota.remaining} / ${quota.daily} 次计算。每个账号最多保存 ${quota.projects} 个项目。</p>
       <div class="actions auth-footer"><a class="btn" href="#projects" id="my-projects">我的项目</a>
+      ${session.user.admin?'<a class="btn primary" href="/admin">管理后台</a>':''}
       <button class="btn" id="logout">退出登录</button></div>`)
     $('#my-projects').onclick=()=>$('#drawer').close()
     $('#logout').onclick=async()=>{
@@ -23,6 +24,7 @@ export function accountPanel(session, register=false) {
     <div class="actions"><button class="btn primary" type="submit">${register?'注册并登录':'登录'} ${icon('arrow',16)}</button>
     <button class="text" type="button" id="toggle-auth">${register?'已有账号，直接登录':'使用邀请码注册'}</button></div>
     <p class="small">个人项目、计算记录和筛选报告保存在运行此站点的服务器上。</p>
+    ${register?'':'<a class="link" href="/admin">管理员登录 '+icon('arrow',15)+'</a>'}
   </form>`)
   $('#toggle-auth').onclick=()=>accountPanel(session,!register)
   const form=$('.auth-form')
@@ -32,7 +34,7 @@ export function accountPanel(session, register=false) {
     submit.disabled=true
     try {
       await api('auth/'+(register?'register':'login'),Object.fromEntries(new FormData(form)))
-      if (!['#projects','#lab/live'].includes(location.hash)) location.hash='#lab/live'
+      if (!location.hash.startsWith('#projects')&&location.hash!=='#lab/live') location.hash='#lab/live'
       location.reload()
     } catch (err) {
       $('.form-error',form).textContent=err.message
