@@ -1,0 +1,42 @@
+{
+  "name": "Ga–In–As–P 体系光电半导体筛选与经典晶相回测",
+  "domain": "bulk",
+  "context": {
+    "background": "先用已知晶相检验光电半导体筛选规则，通过后在限定元素和晶胞规模的全部结构中核对排名。",
+    "objective": "沿用 III–V 示例的两个门槛，优先接近 1.5 eV，再按体积模量从高到低排列，取前 5 名。",
+    "application": "室温光电材料的体相初筛。用 mBJ 带隙和 Voigt 体积模量作为代理量，未评价跃迁类型、吸收或器件效率。"
+  },
+  "max_candidates": 100,
+  "shortlist": 5,
+  "candidates": "pool/pool.json",
+  "pool": {"dataset": "matbench_mp_e_form", "allow": ["Ga", "In", "As", "P"], "max_atoms": 8},
+  "relax": null,
+  "targets": [
+    {"alias": "mbj_gap", "unit": "eV", "min": 1.0, "max": 2.0, "prefer": 1.5},
+    {"alias": "kv", "unit": "GPa", "min": 50, "prefer": "max"}
+  ],
+  "controls": [
+    {
+      "name": "闪锌矿 GaAs", "mp_id": "mp-2534", "role": "positive",
+      "reason": "室温带隙 1.424 eV，体积模量约 75.3 GPa，预期达标。",
+      "source": "https://www.ioffe.ru/SVA/NSM/Semicond/GaAs/bandstr.html 、 https://www.ioffe.ru/SVA/NSM/Semicond/GaAs/mechanic.html"
+    },
+    {
+      "name": "闪锌矿 InP", "mp_id": "mp-20351", "role": "positive",
+      "reason": "室温带隙 1.344 eV，体积模量约 71 GPa，预期达标。",
+      "source": "https://www.ioffe.ru/SVA/NSM/Semicond/InP/bandstr.html 、 https://www.ioffe.ru/SVA/NSM/Semicond/InP/mechanic.html"
+    },
+    {
+      "name": "闪锌矿 GaP", "mp_id": "mp-2490", "role": "negative",
+      "expect": {"mbj_gap": "fail"},
+      "reason": "室温带隙约 2.26 eV，超过本任务上限。",
+      "source": "https://www.ioffe.ru/SVA/NSM/Semicond/GaP/bandstr.html"
+    },
+    {
+      "name": "闪锌矿 InAs", "mp_id": "mp-20305", "role": "negative",
+      "expect": {"mbj_gap": "fail"},
+      "reason": "室温带隙约 0.354 eV，低于本任务下限。",
+      "source": "https://www.ioffe.ru/SVA/NSM/Semicond/InAs/bandstr.html"
+    }
+  ]
+}
