@@ -50,7 +50,7 @@ function newProject(create,assistant,provider,demo=false) {
     $('button',form).textContent=kind.value==='autopilot'?'创建并全自动运行':'创建项目'
     const local=assistant?.available?'本机 Qwen 识别需求，平台按模型库核对指标和单位。':'当前使用本机规则提取明确指标。'
     $('#kind-help').textContent={
-      autopilot:'助手拟定方案并匹配 MP 对照，明确的物理目标、名额与验收线固定。'+budget(assistant,provider.value,optimizer.value),
+      autopilot:'助手拟定方案并匹配 MP 对照，明确的物理目标与验收线固定。'+budget(assistant,provider.value,optimizer.value),
       auto:(provider.value==='cmsg'?remoteNotice:local)+'识别后从本地 MP 库匹配晶相，生成候选范围、多目标标准和正负对照，核对后采用。',
       blank:'保留需求原文，创建后在「编辑方案」中手动设置全部指标和对照。',
       demo:'载入已登记四个晶相的光电半导体示例，可继续调整方案。'
@@ -61,7 +61,7 @@ function newProject(create,assistant,provider,demo=false) {
     if(kind.value==='demo'){
       saved={name:name.value,message:message.value}
       name.value='Ga–In–As–P 光电半导体筛选'
-      message.value='面向室温光电器件，筛选 GaAs、InP 等晶相。带隙 1–2 eV，体积模量至少 50 GPa，取前 6 名。'
+      message.value='面向室温光电器件，筛选 GaAs、InP 等晶相。带隙 1–2 eV，体积模量至少 50 GPa。'
     }else if(saved){
       name.value=saved.name
       message.value=saved.message
@@ -153,9 +153,9 @@ function editPlan(state,aliases,save) {
     ${info?.pool_hint?`<div class="small">候选体系建议　${esc(info.pool_hint)}</div>`:''}
     <div class="plan-grid">${field('allow','允许元素 · 留空表示全部',pool.allow.join(' '))}${field('contains','必须同时含有',pool.contains.join(' '))}</div>
     ${info?.elements.length&&!pool.allow.length?`<div class="plan-choice"><div><b>${esc(info.elements.join(' '))}</b><small>可选元素范围，可能遗漏其他组分。请核对后填入。</small></div><button class="text" type="button" id="use-elements">填入允许元素</button></div>`:''}
-    <div class="plan-grid three">${field('max_atoms','每胞原子数上限',pool.max_atoms,'number')}${field('max_candidates','取材上限',card.max_candidates,'number')}${field('shortlist','入围名额',card.shortlist,'number')}</div>
+    <div class="plan-grid">${field('max_atoms','每胞原子数上限',pool.max_atoms,'number')}${field('max_candidates','取材上限',card.max_candidates,'number')}</div>
     <div class="sectionhead"><h2>多目标筛选</h2><button class="text" type="button" id="add-target">${icon('plus',15)} 添加性质</button></div>
-    <div class="small">有上下限的条件须全部满足。按行依次排序，优先值填 max、min 或目标数值。勾选「固定权重」后，全自动筛选将沿用该权重。</div>
+    <div class="small">满足全部上下限即入围。入围后按行依次排序，优先值填 max、min 或目标数值。勾选「固定权重」后，全自动筛选将沿用该权重。</div>
     <div id="targets"></div>
     ${choices.length?`<div class="choice-list"><h3>可选指标</h3>${choices.map(({rule,reason},i)=>`<div class="plan-choice">
       <div><b>${esc(aliases[rule.alias].property)}　${esc(ruleText(rule))}</b><small>${esc(reason)}</small></div>
@@ -239,7 +239,7 @@ function editPlan(state,aliases,save) {
     for(const k of ['allow','contains'])pool[k]=data[k].split(/[\s,，、]+/).filter(Boolean)
     pool.max_atoms=Number(data.max_atoms)
     card.max_candidates=Number(data.max_candidates)
-    card.shortlist=Number(data.shortlist)
+    delete card.shortlist
     const rows=id=>$$(id+' .plan-row').map(row=>Object.fromEntries($$('input,select',row).map(el=>
       [el.name,el.type==='checkbox'?el.checked:el.value.trim()])))
     card.targets=rows('#targets').map(({alias,min,max,prefer,fixed})=>{
@@ -268,9 +268,11 @@ function editPlan(state,aliases,save) {
 }
 
 function assessment(q) {
+  const count=role=>q.groups?.[role]?q.groups[role].hits+' / '+q.groups[role].total:''
+  const counts={recall:count('positive'),negative_rate:count('negative'),compression:(q.total-q.shortlisted)+' / '+q.total}
   return `<div class="project-metrics">${metrics.map(([label,k,bound,sign])=>`<div>
     <span>${label}</span><b class="${q.checks[k]?'ok':''}">${pct(q[k])}</b>
-    <small>${sign} ${pct(q.limits[bound])}</small></div>`).join('')}</div>`
+    <small>${sign} ${pct(q.limits[bound])}</small><span>${counts[k]}</span></div>`).join('')}</div>`
 }
 
 const selectable=r=>!r.replay&&/^v\d+$/.test(r.trial)
@@ -322,7 +324,7 @@ function reviewVersion(plan,aliases,submit) {
         <small>${esc(plan.models[t.alias])} · ${esc(t.alias)}</small></div>
         <div><strong>${esc(ruleText(t))}</strong>${changed?`<small>原目标　${esc(ruleText(original))}</small>`:''}</div></div>`
     }).join('')}
-    <p class="small">${ranking?(shares?'加权排序　':'依次排序　')+ranking+' · ':''}取前 ${num(plan.shortlist)} 名</p>
+    <p class="small">${ranking?(shares?'加权排序　':'依次排序　')+ranking+' · ':''}全部达标结构入围，排名仅用于展示</p>
     <div class="actions"><button class="btn" id="cancel-version">返回选版</button>
       <button class="btn primary" id="confirm-version">用 ${esc(label)} 正式筛选</button></div>
   </div>`)
@@ -404,7 +406,7 @@ function summary(state,aliases) {
     ${mp?.stale?'<p class="plan-note">条件有变更，请用 MP 重新匹配对照。</p>':''}
     <h3>多目标筛选</h3>
     ${c.targets.map(t=>`<div class="plan-target"><div>${esc(aliases[t.alias].property)}<small>${esc(t.alias)} · ${esc(aliases[t.alias].family)}${mp?.criteria[t.alias]?' · 建议':''}${t.weight?' · 已固定':''}</small></div><strong>${esc(ruleText(t))}</strong></div>`).join('')||'<p class="small">请在对话中描述性质和阈值，或编辑方案。</p>'}
-    <p class="small">全部门槛达标后，${shares?'按本轮加权排名':'依次排序'}取前 ${num(c.shortlist)} 名。</p>
+    <p class="small">满足全部门槛即入围，${shares?'加权排名':'排名'}仅用于展示。</p>
     ${optional&&!working(state)&&!done(state)?`<button class="text" id="see-choices">查看 ${optional} 项备选条件 ${icon('arrow',15)}</button>`:''}
     ${info?.rows.length?`<details class="review-details" ${unresolved&&!mp&&!info.edited&&!state.round?'open':''}>
       <summary>${info.edited?'原始需求识别':'需求识别'} · ${info.rows.length} 项${unresolved?'，'+unresolved+' 项待复核':''}</summary>${reviewRows(info)}</details>`:''}
@@ -412,7 +414,7 @@ function summary(state,aliases) {
     <p>${gate?'原登记　':''}正对照 ${counts[0]}　负对照 ${counts[1]}　参照 ${counts[2]}</p>
     <p class="small">召回率 ≥ 80% · 负对照入围率 ≤ 25% · 压缩率 ≥ 50%</p>
     ${mp&&!mp.stale?`<p class="small">开发回测按硬门槛分组。全达标为正，任一确证不达标为负，其余作参照。点击晶相查看数值和来源。</p>
-      ${mp.notes.filter(n=>/缺少|尚未齐备|无严格匹配|未进入本次|入围名额不足|前测样本数/.test(n)).map(n=>`<p class="mp-alert">${esc(n)}</p>`).join('')}`:''}
+      ${mp.notes.filter(n=>/缺少|尚未齐备|无严格匹配|未进入本次/.test(n)).map(n=>`<p class="mp-alert">${esc(n)}</p>`).join('')}`:''}
     ${evidence(c,mp)}
     ${extra.length?`<details class="review-details"><summary>新增开发对照 · ${extra.length} 个</summary>
       ${evidence({controls:extra},{generated:extra})}</details>`:''}
@@ -428,13 +430,13 @@ function studySummary(state) {
   if(gate.quality?.status==='incomplete')label.failed='证据不足 · 已封存'
   const group=g=>`${g.total} 个 · ${g.positive} 正 / ${g.negative} 负`
   const dims=Object.keys(study.dims)
-  const available=[['model','兼容模型'],['margin','建议阈值'],['rank','排序权重']]
+  const available=[['model','兼容模型'],['margin','建议阈值']]
     .filter(([prefix])=>dims.some(k=>k.startsWith(prefix+'_'))).map(([,name])=>name)
   return `<div class="study-overview">
     <p><b>贝叶斯优化</b>　Optuna ${esc(study.version)} · 多目标 TPE</p>
     <div><b>开发回测</b><span>${group(gate.development)}</span><strong>${study.observations.length} 版</strong></div>
     <div><b>独立盲测</b><span>${group(gate.blind)}</span><strong>${label[gate.status]}</strong></div>
-    <p>${available.length?'优化范围　'+available.join('、'):'仅原始判据可用'}　·　固定 K = ${state.card.shortlist}${gate.development.total<=state.card.shortlist?'，开发组只检验门槛':''}</p>
+    <p>${available.length?'优化范围　'+available.join('、'):'仅原始判据可用'}　·　按全部达标结构计算三项指标</p>
     ${study.observations.length?`<details class="observation-log"><summary>逐轮选点与三项指标</summary>
       ${study.observations.map(o=>`<p><b>${esc(o.round)} · ${esc(o.engine)}</b>　${esc(o.label)}<br>
       召回 ${pct(o.values[0])}　负对照入围 ${pct(o.values[1])}　压缩 ${pct(o.values[2])}</p>`).join('')}</details>`:''}

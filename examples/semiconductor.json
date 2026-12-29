@@ -3,11 +3,10 @@
   "domain": "bulk",
   "context": {
     "background": "先用已知晶相检验光电半导体筛选规则，通过后在限定元素和晶胞规模的全部结构中核对排名。",
-    "objective": "沿用 III–V 示例的两个门槛，优先接近 1.5 eV，再按体积模量从高到低排列，取前 5 名。",
+    "objective": "沿用 III–V 示例的两个门槛，优先接近 1.5 eV，再按体积模量从高到低排列，保留全部达标结构。",
     "application": "室温光电材料的体相初筛。用 mBJ 带隙和 Voigt 体积模量作为代理量，未评价跃迁类型、吸收或器件效率。"
   },
   "max_candidates": 100,
-  "shortlist": 5,
   "candidates": "pool/pool.json",
   "pool": {"dataset": "matbench_mp_e_form", "allow": ["Ga", "In", "As", "P"], "max_atoms": 8},
   "relax": null,

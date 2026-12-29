@@ -72,10 +72,10 @@ function demonstration(data,main,arg) {
   const explanations=[
     '按原方案计算基线分数，记录正对照遗漏和负对照误入。',
     '在允许的范围内探索另一组参数，补充第一轮观测。',
-    'TPE 利用前两轮的实测结果，联合选择模型和初筛阈值。'
+    'TPE 利用此前各轮的实测结果，联合选择模型和初筛阈值。'
   ]
   main.innerHTML=`<div class="wrap page bo">
-    ${head('贝叶斯优化','合成教学样例 · 6 个正对照，8 个负对照 · 固定前 '+data.top+' 名','<a class="btn primary" href="#lab/live">计算工作台 '+icon('arrow')+'</a>')}
+    ${head('贝叶斯优化','合成教学样例 · 6 个正对照，8 个负对照 · 达标即入围','<a class="btn primary" href="#lab/live">计算工作台 '+icon('arrow')+'</a>')}
     <div class="bo-grid"><section class="panel rounds"><h2>开发回测</h2>
     <p class="small">Optuna ${esc(data.version)} · 种子 ${data.seed}</p>
     ${data.rounds.map(r=>`<a href="#lab/${r.number}" class="${r===current?'selected':''}">
@@ -95,7 +95,7 @@ function demonstration(data,main,arg) {
       <div class="bo-key"><span>正对照 P</span><span>负对照 N</span><small>实色为入围，虚线为阈值</small></div>
     </section></div>
     <section class="panel bo-note"><h2>从开发回测到正式筛选</h2>
-      <p>教学样例只演示开发组选点，分数来自两列固定的合成数据。实际项目会先按化学式预留盲组，基线未达标时再探索兼容模型、建议阈值和排序权重。用户指定的物理指标、入围名额和三项验收线固定。</p>
+      <p>教学样例只演示开发组选点，分数来自两列固定的合成数据。实际项目会先按化学式预留盲组，基线未达标时再探索兼容模型和建议阈值。用户指定的物理指标和三项验收线固定。</p>
       <p>全自动运行通过开发回测后，冻结方案并在独立盲组验收一次。也可继续优化，或选定历史版本开展探索性正式筛选。<a class="link" href="#guide/3">查看三项指标与验收规则 ${icon('arrow',15)}</a></p>
     </section></div>`
 }

@@ -13,7 +13,6 @@ SCORES = {
 
 @lru_cache(maxsize=1)
 def example():
-    top = 6
     baseline = 80
     card = {"targets": [{"alias": "A", "min": baseline}]}
     study = dict(seed=bayes.SEED, version=bayes.library().__version__,
@@ -27,8 +26,8 @@ def example():
         threshold = baseline * (1 - choice["params"]["margin_0"] / 20)
         scores = SCORES[model]
         ordered = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
-        selected = [i for i in ordered if scores[i] >= threshold][:top]
-        controls = [dict(role="positive" if i < 6 else "negative", evaluated=True, shortlisted=i in selected)
+        selected = [i for i in ordered if scores[i] >= threshold]
+        controls = [dict(role="positive" if i < 6 else "negative", evaluated=True, passed=i in selected)
                     for i in range(len(scores))]
         quality = prescreen.evaluate(controls, len(scores), len(selected), 0, study["limits"])
         bayes.observe(study, choice["params"], quality, number)
@@ -36,4 +35,4 @@ def example():
                            quality=quality, selected=selected))
         if quality["status"] == "passed":
             break
-    return dict(version=study["version"], seed=study["seed"], rounds=rounds, scores=SCORES, top=top)
+    return dict(version=study["version"], seed=study["seed"], rounds=rounds, scores=SCORES)

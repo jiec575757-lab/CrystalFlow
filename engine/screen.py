@@ -74,14 +74,15 @@ def load_goal(card, goal=None):
 
 
 def check_goal(goal, data, before_pool=False):
-    required = {"name", "domain", "candidates", "targets", "max_candidates", "shortlist", "relax"}
-    fields = set(goal) - {"context", "dedup", "controls", "prescreen"}
+    required = {"name", "domain", "candidates", "targets", "max_candidates", "relax"}
+    # Accept legacy cards while keeping the original input intact for provenance.
+    fields = set(goal) - {"context", "dedup", "controls", "prescreen", "shortlist"}
     review.validate_controls(goal.get("controls", []))
     goal["dedup"] = matching.settings(goal.get("dedup", {}))
     require(fields == required, f"任务卡字段有缺失或多余 {sorted(fields ^ required)}")
     require(isinstance(goal["name"], str) and goal["name"].strip(), "请填写任务名")
     require(goal["domain"] == "bulk", "仅支持有序无机体相")
-    require(positive_int(goal["max_candidates"]) and positive_int(goal["shortlist"]), "预算应为正整数")
+    require(positive_int(goal["max_candidates"]), "预算应为正整数")
     candidates = goal["candidates"]
     require(isinstance(candidates, list) and len(candidates) <= goal["max_candidates"], "候选格式错误或超出预算")
     context = goal.get("context", {})
@@ -356,7 +357,7 @@ def execute(card, goal, data, selected, dest, checkpoint, inputs, links, start):
     passed = prescreen.rank_passed(rows, prescreen.rank_weights(goal))
     for rank, row in enumerate(passed, 1):
         row["rank"] = rank
-    queue = [{k: row[k] for k in ("rank", "id", "cif", "sha256")} for row in passed[:goal["shortlist"]]]
+    queue = [{k: row[k] for k in ("rank", "id", "cif", "sha256")} for row in passed]
     stages = screening_stages(goal, selected, rows, queue)
     phases = screening_phases(goal, selected, stages)
     assessment = review.assess(goal, selected, rows, checkpoint.info.get("controls", []), dest)
@@ -458,10 +459,12 @@ def rehearse(cards, folder, db_path):
         if stage is None:
             stage = config.get("active", 0)
             plans = prescreen.profiles(goal)
+            stages = deque(prescreen.screening_profiles(plans, stage))
+            stages.popleft()
             budget = config.get("max_trials", 36)
         require(config.get("active", 0) == stage, "备选卡须从同一预登记方案开始")
         key = pilot.frozen_targets(goal, selected)
-        require(frozen is None or frozen == key, "备选卡改变了物理量、指定方法、判据、偏好、名额、去重、弛豫或对照")
+        require(frozen is None or frozen == key, "备选卡改变了物理量、指定方法、判据、偏好、去重、弛豫或对照")
         frozen = key
         aliases = tuple(selected)
         if not switch:
@@ -509,8 +512,8 @@ def rehearse(cards, folder, db_path):
                 for old, new, variant in model_loop.substitutions(aliases, choices, seen):
                     change = dict(parent=version, previous=old, replacement=new, aliases=variant)
                     pending.append((None, change, base))
-                if not pending and stage + 1 < len(plans):
-                    stage += 1
+                if not pending and stages:
+                    stage = stages.popleft()
                     seen = set(initial_models)
                     for variant, (parent_stage, parent, source_card) in initial_models.items():
                         change = dict(parent=parent, previous=plans[parent_stage][0],
@@ -607,7 +610,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="核对任务卡、模型、参考范围与单位")
     mode.add_argument("--plan", action="store_true", help="预览七步方案，核查对照覆盖与筛选条件")
-    mode.add_argument("--pilot", type=Path, help="测试典型材料，按三项指标自动换模、调参和重排流程，写入新目录")
+    mode.add_argument("--pilot", type=Path, help="测试典型材料，按三项指标自动换模和调整初筛门槛，写入新目录")
     mode.add_argument("--build-pool", type=Path, help="核验指定测试目录，按通过的任务卡建池")
     parser.add_argument("--alternative", type=Path, action="append", default=[], help="优先于自动换模的同目标备选任务卡")
     parser.add_argument("--tested", type=Path, help="给定结构清单的前置测试目录")

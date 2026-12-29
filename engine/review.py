@@ -116,8 +116,6 @@ def plan_issues(goal, selected, before_pool=False):
         pref = rule.get("prefer")
         if isinstance(pref, (float, int)) and not rule.get("min", pref) <= pref <= rule.get("max", pref):
             warnings.append(f"{rule['alias']} 的偏好值在硬阈值之外，核对物理依据。")
-    if not any("prefer" in r for r in goal["targets"]) and len(goal["candidates"]) > goal["shortlist"]:
-        warnings.append("缺少排序偏好，达标者超额时按输入顺序入围。")
     for step in goal.get("context", {}).get("upstream", []):
         if step["method"] == "按来源顺序截取" and step["remaining"] < step["input"]:
             warnings.append("取材名额按来源顺序截断，核查样本覆盖与顺序偏差。")
@@ -127,8 +125,6 @@ def plan_issues(goal, selected, before_pool=False):
     roles = Counter(c["role"] for c in goal.get("controls", []))
     if not roles["positive"] or not roles["negative"]:
         warnings.append("缺少正对照或负对照，需按晶相与工况补充有依据的对照。")
-    if roles["positive"] > goal["shortlist"]:
-        warnings.append("正对照数量超过入围名额，无法全部进入前 K 名。")
     return warnings
 
 
@@ -172,27 +168,8 @@ def trace(control, by_id, goal, dest):
     item["evaluated"] = True
     if row["status"] == "fail":
         return dict(item, outcome=row["excluded_at"], detail="，".join(row["reasons"]))
-    hit = row["rank"] <= goal["shortlist"]
-    return dict(item, rank=row["rank"], passed=True, shortlisted=hit,
-                outcome="shortlisted" if hit else "outside_top_k", detail="入围" if hit else "达标，排名在名额外")
-
-
-def rank_reason(row, cutoff, rules):
-    """Find the first preference that separates a missed control from the last shortlisted row."""
-    if "rank_score" in row:
-        if row["rank_score"] == cutoff["rank_score"]:
-            return "达标，加权百分位秩相同，按输入顺序落在名额外"
-        return (f"达标，加权百分位秩为 {row['rank_score']:.8g}，"
-                f"末位入围者 {cutoff['id']} 为 {cutoff['rank_score']:.8g}，低值优先")
-    preferences = [rule for rule in rules if "prefer" in rule]
-    for rule, value, edge in zip(preferences, row["order_key"], cutoff["order_key"], strict=True):
-        if value != edge:
-            alias = rule["alias"]
-            own = row["predictions"][alias]["value"]
-            last = cutoff["predictions"][alias]["value"]
-            return (f"达标，首个决定名次的偏好为 {alias}，本相 {own:.8g}，"
-                    f"末位入围者 {cutoff['id']} 为 {last:.8g} {rule['unit']}")
-    return "达标，按偏好未分出先后，按输入顺序落在名额外"
+    return dict(item, rank=row["rank"], passed=True, shortlisted=True,
+                outcome="shortlisted", detail="满足全部筛选条件，入围")
 
 
 def pareto_ids(rows):
@@ -249,7 +226,6 @@ def assess(goal, selected, rows, controls, dest):
     by_id = {row["id"]: row for row in rows}
     checks = [trace(c, by_id, goal, dest) for c in controls]
     scored = [c for c in checks if c["role"] != "reference"]
-    cutoff = next((r for r in rows if r.get("rank") == goal["shortlist"]), None)
     representatives = Counter(c.get("representative") for c in scored)
     for item in scored:
         name = item.get("representative")
@@ -257,18 +233,13 @@ def assess(goal, selected, rows, controls, dest):
             item.update(outcome="ambiguous", detail="多个对照归于同一代表，核查标识与容差",
                         evaluated=False, passed=False, shortlisted=False)
             item.pop("rank", None)
-        elif item["outcome"] == "outside_top_k" and cutoff:
-            item["detail"] = rank_reason(by_id[name], cutoff, rules)
     positives = [c for c in scored if c["role"] == "positive"]
     negatives = [c for c in scored if c["role"] == "negative"]
-    metrics = dict(k=goal["shortlist"], positives=len(positives), negatives=len(negatives))
+    metrics = dict(positives=len(positives), negatives=len(negatives))
     for group, prefix in ((positives, "positive"), (negatives, "negative")):
         for key in ("in_pool", "evaluated", "passed", "shortlisted"):
             metrics[f"{prefix}_{key}"] = sum(c[key] for c in group)
     metrics["pass_recall"] = metrics["positive_passed"] / len(positives) if positives else None
-    metrics["recall_at_k"] = metrics["positive_shortlisted"] / len(positives) if positives else None
-    metrics["last_positive_rank"] = (max(c["rank"] for c in positives)
-                                     if positives and all(c["passed"] for c in positives) else None)
     metrics["negative_pass_rate"] = (metrics["negative_passed"] / metrics["negative_evaluated"]
                                      if metrics["negative_evaluated"] else None)
     advice = plan_issues(goal, selected)
@@ -277,8 +248,6 @@ def assess(goal, selected, rows, controls, dest):
     missed = [c for c in positives if c["evaluated"] and not c["passed"]]
     if missed:
         advice.append("正对照未达标，核对预测原值、代理量、工况与门槛依据。")
-    if metrics["positive_passed"] > metrics["positive_shortlisted"]:
-        advice.append("有正对照达标但落选，核对排序优先级与入围预算。")
     if metrics["negative_passed"]:
         advice.append("负对照通过硬门槛，检查指标区分度与模型在边界附近的误差。")
     excluded_positive = any(c.get("pool_exits") for c in positives)
@@ -288,9 +257,9 @@ def assess(goal, selected, rows, controls, dest):
     if incomplete:
         advice.append("有对照无法判定，按逐项去向排查覆盖、重复、收敛或预测异常。")
     quality = prescreen.evaluate(
-        checks, len(rows), sum(r["status"] == "pass" and r["rank"] <= goal["shortlist"] for r in rows),
+        checks, len(rows), sum(r["status"] == "pass" for r in rows),
         sum(r["status"] == "review" for r in rows), prescreen.thresholds(goal.get("prescreen", {})))
-    metrics.update(negative_shortlist_rate=quality["negative_rate"], compression=quality["compression"],
+    metrics.update(recall=quality["recall"], negative_shortlist_rate=quality["negative_rate"], compression=quality["compression"],
                    submitted=len(rows), shortlisted=quality["shortlisted"], pending=quality["pending"])
     advice.extend(quality["reasons"])
     # Leave out one entire hard condition, keeping every other condition fixed.

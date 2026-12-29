@@ -84,7 +84,7 @@ def brief_section(text):
     if len(parts) == 1 or not parts[-1].strip():
         return text
     commands = [piece for piece in re.split(r"[，,；;。\n]", parts[0])
-                if re.search("允许元素|元素范围|必含|取材上限|每胞|入围名额|取前|保留前|最多取", piece)]
+                if re.search("允许元素|元素范围|必含|取材上限|每胞|最多取", piece)]
     return "\n".join([*commands, parts[-1]])
 
 
@@ -289,7 +289,7 @@ def explain(result, automatic=False):
                 order.append(label + {"min":" 从低到高", "max":" 从高到低"}.get(pref, f" 接近 {pref}"))
         lines.append("初筛门槛　" + ("，".join(limits) or "待设定"))
         if order:
-            lines.append("排序　" + "，再按 ".join(order) + f"，取前 {plan['shortlist']} 名。")
+            lines.append("排序　" + "，再按 ".join(order) + "。全部达标结构入围，排名仅用于展示。")
         for role, label in (("positive", "正对照"), ("negative", "负对照"), ("reference", "参照相")):
             names = [c["name"] for c in plan["controls"] if c["role"] == role]
             if names or role != "reference":

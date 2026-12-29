@@ -112,15 +112,14 @@ def screening_stages(goal, selected, rows, queue):
                 criterion(rule, preference=False))
         if exits or current != passed:
             raise ValueError("筛选阶段计数与达标数不符")
-    if len(queue) != min(passed, goal["shortlist"]):
-        raise ValueError("入围数与排序名额不符")
+    if len(queue) != passed or {q["id"] for q in queue} != {r["id"] for r in rows if r["status"] == "pass"}:
+        raise ValueError("入围名单须包含全部达标结构，且只含达标结构")
     weights = prescreen.rank_weights(goal)
     method = "按任务卡偏好依次排序"
     if weights:
         aliases = [r["alias"] for r in prescreen.active(goal)[1] if "prefer" in r]
         method = "加权百分位秩，低值优先，" + "、".join(f"{k} {w:.3%}" for k, w in zip(aliases, weights, strict=True))
-    add("shortlist", "排序与入围", method, f"最多 {goal['shortlist']} 个，平局按输入顺序",
-        passed - len(queue))
+    add("shortlist", "达标后排序", method, "全部达标结构入围，同分按输入顺序展示", 0)
     return stages
 
 
@@ -144,7 +143,7 @@ def screening_phases(goal, selected, stages):
         dict(key="pool", name="候选池筛选", method=f"取材、几何检查、{method} 去重",
              input=start, removed=start - boundary, remaining=boundary),
         dict(key="properties", name="多目标性质筛选",
-             method=f"{preparation}，{models}，按门槛和偏好取前 {goal['shortlist']} 名",
+             method=f"{preparation}，{models}，全部达标结构入围后按偏好排序",
              input=boundary, removed=boundary - end, remaining=end),
     ]
 
@@ -172,10 +171,10 @@ def plan_text(goal, selected, controls, issues, pending=None):
         "2 设计流程　候选池筛选 → 多目标性质筛选。正负对照只用于回测。",
         "3 匹配模型　" + methods,
         "4 典型材料测试　" + prescreen.target_text(prescreen.thresholds(goal.get("prescreen", {})))
-        + "。按顺序换模、调参、重排流程。方案为 " + " → ".join(n for n, _ in prescreen.profiles(goal)) + "。",
+        + "。按顺序换模、调整建议门槛。方案为 " + " → ".join(n for n, _ in prescreen.profiles(goal)) + "。",
         f"5 确定候选池　{scope}，运行时检查几何并按 {goal['dedup']['mode']} 去重。",
         f"6 多目标筛选　{preparation}。{criteria}。",
-        f"7 输出结构　最多 {goal['shortlist']} 个 CIF，附名单、全量记录和六节报告。",
+        "7 输出结构　导出全部达标结构的 CIF，附排序名单、全量记录和六节报告。",
     ]
     if pending:
         for item in goal.get("controls", []):
@@ -233,18 +232,14 @@ def review_lines(assessment, rows, pilot=None, trial=False):
         before, final = (q, None) if trial else (pilot, q)
         lines += [f"初筛方案为 **{clean(assessment['profile'])}**。本组入围 {q['shortlisted']}/{q['total']}，"
                   f"待核 {q['pending']} 个。", "", *quality_table(before, final)]
-        lines += ["", "正负对照的分母含缺席和待核项。压缩率按未入围数除以实际提交数计算。"
+        lines += ["", "通过本阶段全部筛选条件即入围，排名仅用于展示。正负对照的分母含缺席和待核项。压缩率按未入围数除以实际提交数计算。"
                   "分项判断按当前计数，待核项对通过结论的影响见方案自检。", ""]
     if assessment["controls"]:
         by_id = {r["id"]: r for r in rows}
         if metrics["positives"]:
             lines += [f"正对照共 {metrics['positives']} 个，进池 {metrics['positive_in_pool']} 个，"
-                      f"可判定 {metrics['positive_evaluated']} 个，达标 {metrics['positive_passed']} 个"
-                      f"（达标召回率 {metrics['pass_recall']:.1%}）。"
-                      f"**Recall@{metrics['k']} = {metrics['positive_shortlisted']}/{metrics['positives']}**"
-                      f"（{metrics['recall_at_k']:.1%}），分母含缺席的正对照。", ""]
-            if metrics["last_positive_rank"] and metrics["last_positive_rank"] > metrics["k"]:
-                lines += [f"按本轮排序，最后一个达标正对照位于第 {metrics['last_positive_rank']} 名。", ""]
+                      f"可判定 {metrics['positive_evaluated']} 个。"
+                      f"**正对照召回率 {metrics['positive_passed']}/{metrics['positives']}（{metrics['pass_recall']:.1%}）**。", ""]
         if metrics["negatives"]:
             rate = metrics["negative_pass_rate"]
             fraction = (f"{metrics['negative_passed']}/{metrics['negative_evaluated']}（{rate:.1%}）"
@@ -261,7 +256,7 @@ def review_lines(assessment, rows, pilot=None, trial=False):
                 representative = f"[{representative}]({cif})"
             lines.append(f"| {name} ({identity}) | {ROLES[item['role']]} | {representative} | "
                          f"{item.get('rank', '—')} | {clean(item['detail'])} |")
-        lines += ["", "对照仅用于本轮回测。缺值和晶相未确认项单列。名次基于可判定的候选。", "",
+        lines += ["", "对照仅用于本轮回测。缺值和晶相未确认项单列。名次仅在达标结构间计算。", "",
                   "<details><summary>对照预测、选择依据与来源</summary>", ""]
         for item in assessment["controls"]:
             predictions = by_id.get(item.get("representative"), {}).get("predictions", {})
@@ -279,7 +274,7 @@ def review_lines(assessment, rows, pilot=None, trial=False):
     if frontier:
         labels = "、".join(map(clean, frontier[:8])) + (" 等" if len(frontier) > 8 else "")
         lines += [f"**多目标权衡**　达标者中有 {len(frontier)} 个 Pareto 非支配解（{labels}）。"
-                  "按任务卡优先级确定最终名单。", ""]
+                  "全部达标结构均保留。", ""]
     return lines
 
 
@@ -366,7 +361,7 @@ def report(goal, selected, rows, queue, seconds, stages=None, checkpoint=None, p
                   f"负对照入围 {m['negative_shortlisted']}/{m['negatives']}，"
                   f"测试集压缩率 {prescreen.percent(m.get('compression'))}。"
                   f"典型材料测试运行 ID `{proof['run_id']}`。"
-                  "选模对照属于校准集，正式池排名另见第 5 节。", ""]
+                  "选模对照属于校准集，正式池达标情况另见第 5 节。", ""]
     if phases:
         lines += ["| 筛选部分 | 方法与模型 | 输入 | 移出 | 剩余 |", "|---|---|---:|---:|---:|"]
         for phase in phases:
@@ -399,17 +394,16 @@ def report(goal, selected, rows, queue, seconds, stages=None, checkpoint=None, p
     lines += [
         "## 5 筛选结果", "",
         f"提交的 {len(rows)} 个候选中，达标 **{counts['pass']}** 个，未达标 {counts['fail']} 个，"
-        f"重复 {counts['duplicate']} 个，待处理 {counts['review']} 个。按名额入围 **{len(queue)}** 个，"
-        f"另有 {counts['pass'] - len(queue)} 个达标候选排在名额之外。本次执行耗时 {seconds:.2f} 秒。", "",
+        f"重复 {counts['duplicate']} 个，待处理 {counts['review']} 个。全部达标结构均入围，按偏好排序。本次执行耗时 {seconds:.2f} 秒。", "",
         *review_lines(assessment, rows, provenance.get("pilot", {}).get("quality"), "trial" in provenance),
     ]
     ranked = sorted((row for row in rows if row["status"] == "pass"), key=lambda row: row["rank"])
     if len(rows) <= 30:
         display = ranked + [row for row in rows if row["status"] != "pass"]
     else:
-        display = ranked[:min(len(queue), 30)]
+        display = ranked[:30]
         if display:
-            lines += [f"表中列出排名前 {len(display)} 个入围候选。完整名单和逐项去向见文末文件。", ""]
+            lines += [f"共入围 {len(queue)} 个，表中按排名展示 {len(display)} 个。完整名单和逐项去向见文末文件。", ""]
     if display:
         labels = [clean(f"{spec['property']} ({spec['unit']})") for spec in selected.values()]
         lines += ["| 排名 | 候选 ID | 化学式 | 来源 MP 编号 | 匹配状态 | " + " | ".join(labels) + " | 状态 | 依据 |",
@@ -422,7 +416,7 @@ def report(goal, selected, rows, queue, seconds, stages=None, checkpoint=None, p
                 name = f"[{name}]({row['cif']})"
             state = STATUS[row["status"]]
             if row["status"] == "pass":
-                state = "入围" if row["rank"] <= len(queue) else "达标未入围"
+                state = "入围"
             reason = clean("，".join(row["reasons"])) or "满足全部筛选条件"
             mp = row.get("mp", {})
             match_status = mp.get("match_status", "未记录")

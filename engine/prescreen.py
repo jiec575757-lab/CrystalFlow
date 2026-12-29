@@ -40,7 +40,7 @@ def evaluate(controls, total, shortlisted, pending, limits):
     groups = {}
     for role in ("positive", "negative", "reference"):
         group = [c for c in controls if c["role"] == role]
-        hits = sum(bool(c["shortlisted"]) for c in group)
+        hits = sum(c["evaluated"] and c["passed"] for c in group)
         groups[role] = dict(total=len(group), hits=hits, pending=sum(not c["evaluated"] for c in group),
                             rate=hits / len(group) if group else None)
     if not 0 <= shortlisted <= shortlisted + pending <= total:
@@ -64,12 +64,12 @@ def evaluate(controls, total, shortlisted, pending, limits):
         reasons.append("待核结构可能改变压缩率结论")
     status = "incomplete" if reasons else "failed" if failed else "passed"
     verdict = {"passed": "本组初筛通过", "failed": "需调整方案", "incomplete": "证据不足"}[status]
-    return dict(**values, groups=groups, total=total, shortlisted=shortlisted, pending=pending,
+    return dict(**values, basis="all_passed", groups=groups, total=total, shortlisted=shortlisted, pending=pending,
                 limits=limits, checks=checks, status=status, verdict=verdict, reasons=reasons + failed)
 
 
 def default_variants(targets):
-    """Predetermine screening tolerances and an alternative ranking before looking at controls."""
+    """Predetermine screening tolerances before looking at controls."""
     variants = []
     for name, delta in (("放宽初筛边界 10%", 0.1), ("收紧初筛边界 10%", -0.1)):
         changes = []
@@ -83,12 +83,6 @@ def default_variants(targets):
         if any(changes) and all(c.get("min", -math.inf) <= c.get("max", math.inf) for c in
                                 (dict(r, **p) for r, p in zip(targets, changes))):
             variants.append(dict(name=name, overrides=changes))
-    ranked = [i for i, r in enumerate(targets) if "prefer" in r]
-    if len(ranked) >= 2:
-        order = list(range(len(targets)))
-        a, b = ranked[:2]
-        order[a], order[b] = b, a
-        variants.append(dict(name="重排前两项排序优先级", order=order))
     return variants
 
 
@@ -105,6 +99,14 @@ def profiles(goal):
     variants = config.get("variants")
     if variants is None:
         variants = default_variants(targets)
+        # Older saved cards may explicitly select the former last, display-only profile.
+        if config.get("active") == len(variants) + 1:
+            ranked = [i for i, rule in enumerate(targets) if "prefer" in rule]
+            if len(ranked) >= 2:
+                order = list(range(len(targets)))
+                a, b = ranked[:2]
+                order[a], order[b] = b, a
+                variants.append(dict(name="重排前两项排序优先级", order=order))
     if not isinstance(variants, list) or len(variants) > 32:
         raise ValueError("variants 须为至多 32 个备选方案的列表")
     result = [("原始判据", targets)]
@@ -154,6 +156,17 @@ def profiles(goal):
     return result
 
 
+def screening_profiles(plans, start):
+    """Keep original indices, skipping trials that only change display order."""
+    seen = set()
+    for index in range(start, len(plans)):
+        rules = plans[index][1]
+        key = tuple(sorted((r["alias"], r.get("min"), r.get("max")) for r in rules))
+        if key not in seen:
+            seen.add(key)
+            yield index
+
+
 def active(goal):
     return profiles(goal)[goal.get("prescreen", {}).get("active", 0)]
 
@@ -162,7 +175,6 @@ def rank_weights(goal):
     config = goal.get("prescreen", {})
     index = config.get("active", 0)
     variants = config.get("variants")
-    # Built-in variants use priority order, including the one that swaps the first two items.
     if not index or variants is None:
         return None
     return variants[index - 1].get("rank_weights")

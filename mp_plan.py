@@ -84,7 +84,7 @@ def edited(before, card, info):
     if before["pool"]["allow"] != card["pool"]["allow"]:
         mp["all_elements"] = not card["pool"]["allow"]
         mp.pop("pool_suggested", None)
-    if any(before[k] != card[k] for k in ("targets", "pool", "max_candidates", "shortlist")):
+    if any(before[k] != card[k] for k in ("targets", "pool", "max_candidates")):
         card["controls"] = [c for c in card["controls"] if not auto_control(c, mp)]
         mp["stale"] = True
     mp["generated"] = [c for c in card["controls"] if auto_control(c, mp)]
@@ -299,7 +299,7 @@ def controls(card, mp, entries, p_type, text, typical_formulas, *, limits=None):
     selected = set()
     counts = Counter(c["role"] for c in existing)
     if limits is None:
-        limits = {"positive": min(3, card["shortlist"]), "negative": 4, "reference": 2}
+        limits = {"positive": 3, "negative": 4, "reference": 2}
     for role, limit in limits.items():
         group = sorted(groups[role], key=lambda item: item[0])
         # Include different failure modes when several hard gates are active.
@@ -345,10 +345,6 @@ def controls(card, mp, entries, p_type, text, typical_formulas, *, limits=None):
             counts[role] += 1
     if not counts["positive"] or not counts["negative"]:
         mp["notes"].append("正负对照尚未齐备，请核对取材范围、上限与硬门槛，或手工补录有来源的晶相。")
-    if math.ceil(.8 * counts["positive"]) > card["shortlist"]:
-        mp["notes"].append("入围名额不足以达到 80% 正对照召回率，请增加名额。")
-    if existing and len(existing) <= card["shortlist"]:
-        mp["notes"].append("前测样本数未超过入围名额，只能检验硬门槛。如需验证排名，请补充竞争晶相。")
 
 
 def validation_groups(db, card, info, exposed=()):
@@ -380,13 +376,13 @@ def validation_groups(db, card, info, exposed=()):
     named = set(advisor.formulas(text)) | set(info.get("typical", []))
     unnamed = [item for item in available if item[0]["mp_formula"] not in named]
     controls(blind, mp, unnamed, p_type, text, info.get("typical", []),
-             limits={"positive": min(3, card["shortlist"]), "negative": 4})
+             limits={"positive": 3, "negative": 4})
     held = {c["mp_id"] for c in blind["controls"]}
     reserved = {r["mp_formula"] for r, _, _ in available if r["mp_id"] in held}
     remaining = [item for item in available if item[0]["mp_formula"] not in reserved]
     development = deepcopy(card)
     controls(development, mp, remaining, p_type, text, info.get("typical", []),
-             limits={"positive": min(6, card["shortlist"]), "negative": 8})
+             limits={"positive": 6, "negative": 8})
     # Never drop an existing user control, even for a low project budget.
     development["controls"] = development["controls"][:max(len(card["controls"]), min(32, card["max_candidates"]))]
     dev_ids = {c["mp_id"] for c in development["controls"]}

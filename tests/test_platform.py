@@ -12,7 +12,11 @@ from zipfile import ZipFile
 import access
 import app as site
 import archive_sync
+import bayes
+from engine_bridge import prescreen, review, screen
+import planner
 import project_runs
+import screening_report
 import validation
 
 
@@ -47,15 +51,60 @@ class PlatformTests(unittest.TestCase):
         summary = self.get("/api/summary").get_json()
         self.assertFalse(summary["configured"])
         self.assertIsNone(summary["user"])
-        rounds = self.get("/api/tutorial").get_json()["rounds"]
-        self.assertEqual(len(rounds), 3)
+        data = self.get("/api/tutorial").get_json()
+        rounds = data["rounds"]
         self.assertIn("TPE", rounds[-1]["engine"])
-        self.assertNotEqual(rounds[0]["quality"]["status"], "passed")
-        quality = rounds[-1]["quality"]
-        self.assertEqual(quality["status"], "passed")
-        self.assertAlmostEqual(quality["recall"], 5/6)
-        self.assertAlmostEqual(quality["negative_rate"], 1/8)
-        self.assertAlmostEqual(quality["compression"], 1-6/14)
+        for trial in rounds:
+            scores = data["scores"][trial["model"]]
+            eligible = {i for i, score in enumerate(scores) if score >= trial["threshold"]}
+            self.assertEqual(set(trial["selected"]), eligible)
+        quality = rounds[2]["quality"]
+        self.assertEqual(quality["status"], "failed")
+        self.assertAlmostEqual(quality["recall"], 1)
+        self.assertAlmostEqual(quality["negative_rate"], 2/8)
+        self.assertAlmostEqual(quality["compression"], 1-8/14)
+
+    def test_all_passes_count_regardless_of_order_or_legacy_limit(self):
+        controls = [dict(role="positive", submitted_ids=["1"]),
+                    dict(role="negative", submitted_ids=["2"])]
+        selected = {"gap": dict(property_id="gap", model="m", property="gap")}
+        qualities = []
+        for direction in ("max", "min"):
+            rules = [dict(alias="gap", unit="eV", min=1, prefer=direction)]
+            rows = [dict(id=str(i), predictions={"gap": dict(value=i, flags=[])}, reasons=[])
+                    for i in range(24)]
+            for row in rows:
+                row["order_key"] = screen.decide(row, rules)
+            passed = prescreen.rank_passed(rows)
+            for rank, row in enumerate(passed, 1):
+                row["rank"] = rank
+            self.assertEqual(rows[1]["rank"], 23 if direction == "max" else 1)
+            goal = dict(candidates=[{"id": r["id"]} for r in rows], relax=None,
+                        controls=controls, targets=rules)
+            if direction == "max":
+                goal["shortlist"] = 1
+            quality = review.assess(goal, selected, rows, controls, Path("."))["quality"]
+            self.assertEqual(quality["shortlisted"], 23)
+            self.assertEqual(quality["recall"], 1)
+            self.assertEqual(quality["negative_rate"], 1)
+            self.assertAlmostEqual(quality["compression"], 1/24)
+            qualities.append(quality)
+            stages = screening_report.screening_stages(goal, selected, rows, passed)
+            self.assertEqual(stages[-1]["removed"], 0)
+            with self.assertRaises(ValueError):
+                screening_report.screening_stages(goal, selected, rows, passed[:1])
+        self.assertEqual(qualities[0], qualities[1])
+        self.assertNotIn("shortlist", planner.suggested("name", "", "demo"))
+
+    def test_tpe_and_pilot_do_not_optimize_display_order(self):
+        rules = [dict(alias="gap", min=1, prefer="max"), dict(alias="kv", prefer="max")]
+        card = dict(targets=rules)
+        with patch.object(bayes.models, "catalog", return_value={}), \
+                patch.object(bayes.model_loop, "options", return_value=({}, [])):
+            study, _ = bayes.space_for(card, {"mp": {"criteria": {"gap": True}}}, [])
+        self.assertEqual(set(study["dims"]), {"margin_0"})
+        plans = [("base", rules), ("reorder", rules[::-1]), ("lower", [dict(rules[0], min=0.9), rules[1]])]
+        self.assertEqual(list(prescreen.screening_profiles(plans, 0)), [0, 2])
 
     def test_invitation_and_logout(self):
         for path in ["/api/workspace", "/api/projects", "/api/projects/work1/download/report"]:

@@ -131,9 +131,10 @@ def publish(folder, run, state, run_id):
         raise ValueError("统一筛选报告章节不齐。")
     if not result["candidates"] or len(queue) != quality["shortlisted"]:
         raise ValueError("缺少可核验的候选，或入围计数不符。")
-    expected = sorted((r for r in result["candidates"] if r.get("rank")),key=lambda r:r["rank"])[:len(queue)]
-    if [r["id"] for r in expected] != [q["id"] for q in queue]:
-        raise ValueError("排名与入围名单不符。")
+    expected = sorted((r for r in result["candidates"] if r["status"] == "pass"), key=lambda r: r["rank"])
+    required = [{k: r[k] for k in ("rank", "id", "cif", "sha256")} for r in expected]
+    if required != queue:
+        raise ValueError("入围名单必须按排名完整包含全部达标结构。")
     atomic(out / "quality.json", quality)
     if state.get("validation") and "### 开发回测与独立盲测" not in report:
         table, note = validation.report_text(state)
@@ -228,7 +229,7 @@ def select_plan(folder, state, data):
         state.pop(key, None)
     state.update(selection=choice, card=base, effective=dict(base, targets=prescreen.active(card)[1]),
                  rank_weights=prescreen.rank_weights(card), round=f"r{int(state['round'][1:])+1:02d}")
-    say(state, f"选定 {choice['source']}，按该版模型、判据、对照和排序执行探索性正式筛选。", "user")
+    say(state, f"选定 {choice['source']}，按该版模型、判据和对照执行探索性正式筛选，全部达标结构入围后再排序。", "user")
 
 
 class Handoff(Exception):
@@ -425,8 +426,6 @@ class ProjectRun:
             state["validation"] = gate
             session.update(study=study, policy=dict(max_trials=1, variants=[], **study["limits"]))
             summary = validation.describe(gate) + "。按化学式分组，盲组仅验收一次。"
-            if gate["development"]["total"] <= state["card"]["shortlist"]:
-                summary += "开发组人数未超过 K，无法检验竞争排名，本次固定排序。"
             if min(gate["blind"]["positive"], gate["blind"]["negative"]) < 2:
                 summary += "盲组正负对照各需至少 2 个，当前只做开发诊断。"
             say(state, "\n".join([summary, *notes[:3]]), engine="本机 Skill · 冻结分组")
@@ -552,12 +551,6 @@ class ProjectRun:
         self.plan_step("诊断未达标项 · 核验兼容权重")
         formal = bool(state.get("final"))
         design, result = autopilot.previous(self.run, formal)
-        if formal:
-            known = {r["mp_id"] for r in session["references"]}
-            refs = [r for r in autopilot.competition(design, result, self.run) if r["mp_id"] not in known]
-            if refs:
-                session["references"].extend(refs)
-                say(state, f"已登记 {len(refs)} 个具有严格 MP 匹配的排名参照。正负对照与名额固定。", engine="本机 Skill")
         options, problems, notes = autopilot.candidates(state["card"], session, design, result)
         if notes:
             say(state, "\n".join(notes[:5]), engine="本机 Skill · 兼容性核验")
@@ -778,7 +771,7 @@ def register(app, root, public_db, render_report):
             return jsonify(**choice, revision=state["revision"], pool=design["pool"],
                            targets=prescreen.active(design)[1], original=design["targets"],
                            rank_weights=prescreen.rank_weights(design), controls=validation.counts(design["controls"]),
-                           shortlist=design["shortlist"], max_candidates=design["max_candidates"])
+                           max_candidates=design["max_candidates"])
         if report == "screen" and (run / "screen/report.md").is_file():
             return jsonify(html=render_report(run / "screen/report.md"))
         if report in ("pilot", "blind") and (run / report / "pilot.json").is_file():
@@ -862,7 +855,7 @@ def register(app, root, public_db, render_report):
                 action = data["action"] = "mp_plan"
         if action in ("interpret", "mp_plan") or (action == "message" and not planner.shortcut(text)):
             return interpret(key, data, text)
-        if action == "message" and re.search(r"^(?:取前|保留前|入围名额|保留|取材上限|每胞|预算|元素范围|允许元素|必含|用途|应用场景|背景)"
+        if action == "message" and re.search(r"^(?:取材上限|每胞|预算|元素范围|允许元素|必含|用途|应用场景|背景)"
                                              r"|换成|换为|改用|切换到|替换为|^(?:移除|删除|去掉|删掉)(?!对照)", text):
             return interpret(key, data, text, shortcut=True)
         with state_lock:

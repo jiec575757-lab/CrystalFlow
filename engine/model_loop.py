@@ -33,7 +33,6 @@ def diagnose(goal, assessment, candidates):
     rows = {row["id"]: row for row in candidates}
     _, rules = prescreen.active(goal)
     hard = [r["alias"] for r in rules if {"min", "max"} & r.keys()]
-    ranked = [r["alias"] for r in rules if "prefer" in r]
     problems = defaultdict(list)
     for control in assessment["controls"]:
         if not control["evaluated"] and control["outcome"] != "prediction":
@@ -49,8 +48,6 @@ def diagnose(goal, assessment, candidates):
                     wrong.add(rule["alias"])
         if role == "positive":
             wrong.update(row.get("failed_targets", ()))
-            if control["outcome"] == "outside_top_k":
-                wrong.update(ranked)
         if role == "negative" and control["passed"] and "fail" not in expected.values():
             wrong.update(key for key in hard if key not in expected)
         for key in sorted(wrong):

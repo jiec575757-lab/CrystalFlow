@@ -49,7 +49,7 @@ def shortcut(text):
         r"(?:(?:请|帮我)?(?:查看|说明|使用|用了|用|有哪些|怎么|如何|显示|解释|看一下|当前|匹配|列出){0,3}"
         r"(?:哪些模型|匹配模型|模型|权重|三项指标|方案|流程|下一步|添加对照|登记对照|对照格式)|"
         r"(?:移除|删除|去掉|删掉)[^，。；]+|(?:将|把)?[^，。；]+(?:换成|换为|改用|切换到|替换为)[^，。；]+|"
-        r"(?:取前|保留前|入围名额|保留|取材上限|每胞|预算|元素范围|允许元素|必含|用途|应用场景|背景)[^，。；]+)"
+        r"(?:取材上限|每胞|预算|元素范围|允许元素|必含|用途|应用场景|背景)[^，。；]+)"
         r"[?？。！!]*", text))
 
 
@@ -76,8 +76,7 @@ def suggested(name, text, kind):
     if kind == "demo" or (kind == "auto" and re.search(r"GaAs.*InP|Ga[–-]In[–-]As[–-]P|III[–-]V", text, re.I)):
         card = read(APP_DIR / "examples/semiconductor.json")
         card["max_candidates"] = min(card["max_candidates"], MAX_CANDIDATES)
-        card["shortlist"] = min(6, MAX_CANDIDATES)
-        card["context"]["objective"] = "检验光电半导体带隙窗口及力学门槛，按所列初筛条件和排序复核经典相。"
+        card["context"]["objective"] = "检验光电半导体带隙窗口及力学门槛，按所列条件复核经典相，全部达标结构入围后排序。"
         card["name"] = name
         if text:
             card["context"]["background"] = text
@@ -98,13 +97,13 @@ def suggested(name, text, kind):
     for target in targets:
         target["unit"] = aliases[target["alias"]]["unit"]
     return dict(name=name, context={"background": text or name, "objective": text or name, "application": text or name},
-                domain="bulk", max_candidates=MAX_CANDIDATES, shortlist=min(20, MAX_CANDIDATES), pool=pool, candidates="pool/pool.json",
+                domain="bulk", max_candidates=MAX_CANDIDATES, pool=pool, candidates="pool/pool.json",
                 relax=None, targets=targets, controls=[])
 
 
 def validate(card, require_ready=False):
-    if not isinstance(card, dict) or set(card) != {"name","context","domain","pool","max_candidates",
-                                                   "candidates","relax","targets","shortlist","controls"}:
+    if not isinstance(card, dict) or set(card) - {"shortlist"} != {"name","context","domain","pool","max_candidates",
+                                                   "candidates","relax","targets","controls"}:
         raise ValueError("请核对项目方案字段。")
     if card["candidates"] != "pool/pool.json" or card["relax"] is not None or card["domain"] != "bulk":
         raise ValueError("当前入口按公共库有序体相原构型筛选。")
@@ -119,11 +118,9 @@ def validate(card, require_ready=False):
         pool[key] = elements(pool.get(key, []))
     if pool["allow"] and not set(pool["allow"]) >= set(pool["contains"]):
         raise ValueError("必含元素需要包含在允许元素范围中。")
-    for value,maximum in ((card["max_candidates"], MAX_CANDIDATES), (card["shortlist"], MAX_CANDIDATES), (pool["max_atoms"], 128)):
+    for value,maximum in ((card["max_candidates"], MAX_CANDIDATES), (pool["max_atoms"], 128)):
         if type(value) is not int or not 1 <= value <= maximum:
             raise ValueError(f"请输入 1–{maximum} 范围内的整数。")
-    if card["shortlist"] > card["max_candidates"]:
-        raise ValueError("入围名额不能超过取材上限。")
     if not isinstance(card["targets"],list) or not isinstance(card["controls"],list):
         raise ValueError("请核对筛选条件和对照。")
     if len(card["targets"]) > 10 or len(card["controls"]) > 32:
@@ -167,7 +164,7 @@ def describe(card):
         missing.append("登记正负对照、理由和来源，可发送“如何添加对照”或打开“编辑方案”")
     next_step = "请" + "，并".join(missing) + "。" if missing else "可在左侧全自动运行，或在右侧仅测试当前方案。"
     return (f"候选池筛选　{names}{required}，每胞 ≤ {pool['max_atoms']} 原子，按库内顺序最多取 {card['max_candidates']} 个，检查几何并去重。\n"
-            f"多目标筛选　{rules or '待设定'}。按条件顺序排名，最多保留 {card['shortlist']} 个。\n{next_step}")
+            f"多目标筛选　{rules or '待设定'}。满足全部硬条件即入围，按偏好排序展示。\n{next_step}")
 
 
 def normalize(text):
@@ -278,7 +275,6 @@ def parse(card, message, *, presets=True, evidence=None, issues=None):
             if presets:
                 continue
         for key,pattern in [("max_candidates",r"(?:取材上限|预算|候选池|最多取|取材|筛选)\s*(?:设为|改为|改成|为|上限)?\s*(\d+)"),
-                            ("shortlist",r"(?:取前|保留前|前|入围名额|保留|入围)\s*(?:设为|改为|改成|为)?\s*(\d+)"),
                             ("max_atoms",r"(?:每胞|原子数|每个晶胞)\s*(?:最多|不超过|≤|<=|上限|改为|为)?\s*(\d+)")]:
             match = re.search(pattern,part)
             if match:
@@ -358,4 +354,4 @@ def parse(card, message, *, presets=True, evidence=None, issues=None):
         return card, "正对照召回率 ≥ 80%，负对照入围率 ≤ 25%，候选池压缩率 ≥ 50%。按登记的正、负晶相分别取分母。压缩率为 1 − 入围数 / 提交数。参照相单列。"
     if re.search("方案|流程|下一步|怎么做",message):
         return card, describe(card)
-    return card, "支持本地规则指令。可发送“元素范围 Ga In As P，带隙 1–2 eV，取前 6 名”“使用哪些模型”“把带隙换成 HSE 带隙”或“开始经典材料测试”。其他条件请打开“编辑方案”核对。"
+    return card, "支持本地规则指令。可发送“元素范围 Ga In As P，带隙 1–2 eV”“使用哪些模型”“把带隙换成 HSE 带隙”或“开始经典材料测试”。其他条件请打开“编辑方案”核对。"

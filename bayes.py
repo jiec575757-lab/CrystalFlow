@@ -37,12 +37,9 @@ def margin(rule, step):
 
 
 def space_for(card, analysis, formulas):
-    """Only model-compatible slots, MP-suggested bounds and potentially competitive ranks."""
+    """Search model choices and suggested thresholds that can affect eligibility."""
     optuna = library()
-    ranked = [i for i, t in enumerate(card["targets"]) if "prefer" in t]
-    if len(card["controls"]) <= card["shortlist"]:
-        ranked = []
-    relevant = {r["alias"] for i, r in enumerate(card["targets"]) if i in ranked or {"min", "max"} & r.keys()}
+    relevant = {r["alias"] for r in card["targets"] if {"min", "max"} & r.keys()}
     choices, notes = model_loop.options(models.catalog(), card, relevant, [{"formula": f} for f in formulas], {})
     dims, initial = {}, {}
     fixed = set(autopilot.aliases(card))
@@ -58,11 +55,7 @@ def space_for(card, analysis, formulas):
             if len(steps) > 1:
                 dims[f"margin_{i}"] = steps
                 initial[f"margin_{i}"] = 0
-    # Divide 10 units among the preferred slots. -1 retains the original lexicographic ranking.
-    for j in range(len(ranked) - 1):
-        dims[f"rank_{j}"] = list(range(-1 if j == 0 else 0, 11))
-        initial[f"rank_{j}"] = -1 if j == 0 else 0
-    return dict(seed=SEED, version=optuna.__version__, dims=dims, initial=initial, ranked=ranked,
+    return dict(seed=SEED, version=optuna.__version__, dims=dims, initial=initial, ranked=[],
                 limits=prescreen.thresholds(card.get("prescreen", {})), observations=[]), notes
 
 
@@ -94,6 +87,7 @@ def proposal(card, study, params, source):
     variant = {}
     if any(overrides):
         variant["overrides"] = overrides
+    # Retain the display order when replaying a previously frozen study.
     shares = weights(params, study["ranked"])
     if shares:
         variant["rank_weights"] = shares
@@ -102,7 +96,7 @@ def proposal(card, study, params, source):
     if variant:
         variant["name"] = label[:100]
     n = len(study["observations"])
-    reason = (f"依据 {n} 组开发实测，联合优化 Recall@K、负对照入围率和压缩率。"
+    reason = (f"依据 {n} 组开发实测，联合优化正对照召回率、负对照入围率和压缩率。"
               if n else "冻结开发组与独立盲组，先按原始判据测量开发组。")
     return dict(models=aliases, profile=int(bool(variant)), variant=variant, params=params,
                 engine=source, label=label, reason=reason)
@@ -162,9 +156,7 @@ def recommend(card, study):
         return None
 
     def key(params):
-        # Distinct raw allocations can realize identical weights. Score a physical plan once.
-        return (tuple(sorted((k, v) for k, v in params.items() if not k.startswith("rank_"))),
-                tuple(weights(params, study["ranked"]) or []))
+        return tuple(sorted((k, v) for k, v in params.items() if not k.startswith("rank_")))
 
     used = {key(o["params"]) for o in history}
     if len(used) >= math.prod(map(len, study["dims"].values())):

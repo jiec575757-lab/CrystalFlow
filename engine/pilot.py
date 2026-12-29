@@ -61,7 +61,7 @@ def frozen_targets(goal, selected):
     controls = deepcopy(goal.get("controls", []))
     for control in controls:
         control["expect"] = {aliases[key]: val for key, val in control.get("expect", {}).items()}
-    return dict(targets=signature, controls=controls, shortlist=goal["shortlist"], domain=goal["domain"],
+    return dict(targets=signature, controls=controls, domain=goal["domain"],
                 prescreen={k: v for k, v in goal.get("prescreen", {}).items() if k != "active"},
                 budget=goal["max_candidates"], relax=goal["relax"], dedup=goal["dedup"])
 
@@ -162,7 +162,7 @@ def passed(assessment):
         return assessment["quality"]["status"] == "passed"
     metrics = assessment["metrics"]
     return (metrics["positives"] > 0 and metrics["negatives"] > 0
-            and metrics["positive_shortlisted"] == metrics["positives"]
+            and metrics["positive_passed"] == metrics["positives"]
             and metrics["negative_evaluated"] == metrics["negatives"] and not metrics["negative_passed"]
             and not assessment["advice"] and not assessment["mismatches"])
 
@@ -174,7 +174,7 @@ def record(folder, attempts, card, trial, result, switch, problems, notes, pendi
     for item in assessment["controls"]:
         if item["role"] == "reference":
             continue
-        correct = item["shortlisted"] if item["role"] == "positive" else not item["shortlisted"]
+        correct = item["passed"] if item["role"] == "positive" else not item["passed"]
         if item["evaluated"] and correct:
             continue
         row = rows.get(item.get("representative"), {})
@@ -202,7 +202,7 @@ def record(folder, attempts, card, trial, result, switch, problems, notes, pendi
     blind = folder.name == "blind" and card.name == "blind-goal.json"
     lines = ["# 独立盲测" if blind else "# 典型材料测试", "", f"**{decision}**", "",
              ("本组仅验收一次，结果不得用于后续选模或调参。" if blind else
-              "同组对照用于选模。正式池竞争排名和独立晶相上的表现须另行核对。"), "",
+              "按全部达标晶相统计召回，排名仅用于展示。同组对照用于选模，独立晶相上的表现须另行核对。"), "",
              prescreen.target_text(assessment["quality"]["limits"]) + "。压缩率以实际提交的测试集为分母。", "",
              "| 版本 | 模型或流程调整 | 正对照召回 | 负对照入围 | 压缩率 | 入围 / 输入 | 待核 | 决策 |",
              "|---|---|---:|---:|---:|---:|---:|---|"]

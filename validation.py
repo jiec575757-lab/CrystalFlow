@@ -198,12 +198,12 @@ def report_text(state):
     gate = state["validation"]
     study = state["automation"]["study"]
     rows = ["### 开发回测与独立盲测", "",
-            "| 阶段 | Recall@K | 负对照入围率 | 压缩率 | 入围 / 输入 |", "|---|---:|---:|---:|---:|"]
+            "| 阶段 | 正对照召回率 | 负对照入围率 | 压缩率 | 入围 / 输入 |", "|---|---:|---:|---:|---:|"]
     for name, q in (("开发组", state["pilot"]), ("独立盲组", gate["quality"])):
         metrics = " | ".join(prescreen.percent(q[k]) for k in bayes.METRICS)
         rows.append(f"| {name} | {metrics} | {q['shortlisted']} / {q['total']} |")
     rows.extend(["", "### 贝叶斯优化记录", "",
-                 "| 轮次 | 选点方法 | 方案调整 | Recall@K | 负对照入围率 | 压缩率 |",
+                 "| 轮次 | 选点方法 | 方案调整 | 正对照召回率 | 负对照入围率 | 压缩率 |",
                  "|---|---|---|---:|---:|---:|"])
     for obs in study["observations"]:
         metrics = " | ".join(prescreen.percent(v) for v in obs["values"])
@@ -211,9 +211,7 @@ def report_text(state):
     if len(study["observations"]) == 1:
         rows.extend(["", "基线已通过，未触发后续选点。"])
     note = (f"贝叶斯优化 · Optuna {study['version']} · 多目标 TPE，初始种子 {study['seed']}，"
-            f"开发组实测 {len(study['observations'])} 版，K = {state['card']['shortlist']}。"
+            f"开发组实测 {len(study['observations'])} 版，按各阶段全部达标结构统计三项指标。"
             f"{describe(gate)}。按化学式隔离，盲测只验收一次。分组记录 SHA-256 为 {gate['sha256']}。"
             "MP 对照可能与预训练数据重合，小样本结果仅评价本项目初筛。")
-    if gate["development"]["total"] <= state["card"]["shortlist"]:
-        note += "开发组人数未超过 K，本轮只能检验门槛，无法检验竞争排名。"
     return "\n".join(rows), note
