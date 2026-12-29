@@ -239,6 +239,51 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(self.post("activate", data).status_code, 400)
         return data
 
+    def test_cmsg_planning_access_and_default(self):
+        self.enterContext(patch.dict(os.environ, CRYSTALFLOW_ENABLE_CMSG="admin", CMSG_API_KEY="test-only"))
+        self.assertFalse(self.get("/api/summary").get_json()["assistant"]["cmsg"]["configured"])
+        self.activate()
+        with patch.dict(os.environ, CMSG_API_KEY=""):
+            self.assertEqual(self.get("/api/summary").get_json()["assistant"]["default_provider"], "local")
+        assistant = self.get("/api/summary").get_json()["assistant"]
+        self.assertEqual(assistant["default_provider"], "cmsg")
+        self.assertEqual(assistant["model"], "gpt-6.3-astra")
+        self.assertEqual(assistant["local"]["model"], site.advisor.ENGINE)
+
+        self.enterContext(patch.object(site, "READY", True))
+        self.enterContext(patch.object(planner.models, "catalog", return_value={"weights": {}}))
+        proposal = self.enterContext(patch.object(site.advisor, "proposal", side_effect=ValueError("dry run")))
+        route = "/api/workspace"
+        data = dict(kind="auto", name="Example")
+        for fields, expected in [({}, "cmsg"), ({"provider": "local"}, "local")]:
+            response = self.send(route, dict(data, **fields))
+            self.assertEqual(response.get_json()["error"], "dry run")
+            self.assertEqual(proposal.call_args.args[2], expected)
+
+        self.post("logout", {})
+        self.register("member")
+        proposal.reset_mock()
+        for kind in ("auto", "autopilot"):
+            response = self.send(route, dict(data, kind=kind, provider="cmsg"))
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("未开放 CMSG", response.get_json()["error"])
+        proposal.assert_not_called()
+        self.assertEqual(access.quota(2)["remaining"], access.DAILY)
+        self.send(route, data)
+        self.assertEqual(proposal.call_args.args[2], "local")
+
+    def test_autopilot_uses_authorized_planner(self):
+        self.activate()
+        self.enterContext(patch.dict(os.environ, CRYSTALFLOW_ENABLE_CMSG="admin", CMSG_API_KEY="test-only"))
+        self.enterContext(patch.object(site, "READY", True))
+        self.enterContext(patch.object(planner.models, "catalog", return_value={"weights": {}}))
+        self.enterContext(patch.object(project_runs, "active", {}))
+        submit = self.enterContext(patch.object(project_runs.jobs, "submit"))
+        response = self.send("/api/workspace", dict(kind="autopilot", name="Example", optimizer="stepwise"))
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.get_json()["automation"]["provider"], "cmsg")
+        submit.assert_called_once()
+
     def test_admin_access_and_account_controls(self):
         with self.get("/admin") as page:
             self.assertEqual(page.status_code, 200)

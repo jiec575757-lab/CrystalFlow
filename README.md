@@ -56,7 +56,8 @@ assets/
 
 - 模型登记表采用 `schema_version = 1`，包含 `models`、`weights`、`properties` 和 `summary`。标量筛选读取体相输出中的 `screen_alias`，按 [模型适配器](engine/models.py) 调用已安装的预测程序。任务卡示例见 [semiconductor.json](examples/semiconductor.json)。
 - SQLite 材料库与 `MODEL` 同级，需具备 [结构和来源表](engine/materials.py)、`mp_catalog`、`mp_screening` 与 `mp_release`。匹配字段和选样逻辑见 [mp_plan.py](mp_plan.py)。公共库按只读方式挂载，每个项目在个人工作区建立计算快照。
-- 本机语言助手可选。将 `CRYSTALFLOW_LLM_HOME` 指向含 `venv/bin/python` 和 `Qwen3-4B-Instruct-2507-Q4_K_M.gguf` 的目录，在该独立环境安装 `llama-cpp-python`。远程 CMSG 接口默认关闭，需运营者显式开启并提供服务端凭据。
+- 本机语言助手可选。将 `CRYSTALFLOW_LLM_HOME` 指向含 `venv/bin/python` 和 `Qwen3-4B-Instruct-2507-Q4_K_M.gguf` 的目录，在该独立环境安装 `llama-cpp-python`。可在工作台手动切换本机助手。
+- CMSG 默认关闭。仅在服务端的私有环境中设置 `CMSG_API_KEY` 和 `CRYSTALFLOW_ENABLE_CMSG=admin` 可为管理员开启 `gpt-6.3-astra`。`CRYSTALFLOW_ENABLE_CMSG=1` 会向所有已登录账号开放。已开通的账号默认使用 Astra 拟案，历史项目保留当时的助手记录。拟案会发送项目名、需求、已选指标和模型目录摘要。逐项调整还会发送匿名指标和备选方案。远端请求可能计费，TPE 选参和物性计算在本机执行。
 - 注册信息、配额和项目默认存放于 `~/.local/share/crystalflow`。可设置 `CRYSTALFLOW_STATE` 指向私有可写目录。管理员命令、站点和隧道必须使用相同目录。
 
 ## 网页管理后台

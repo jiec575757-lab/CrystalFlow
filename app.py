@@ -185,8 +185,6 @@ def authorize():
             throttle("all_logins", 60)
         elif request.endpoint != "sign_out":
             throttle(("actions", g.user["id"]), 24)
-            if data.get("provider") == "cmsg" and not cmsg.configured():
-                raise ValueError("此站点仅启用了本机助手。")
             if data.get("kind") == "auto" or data.get("action") in ("interpret", "message", "mp_plan"):
                 throttle(("planning", g.user["id"]), 6)
     if request.endpoint in ("search", "material", "registry", "summary"):
@@ -270,10 +268,15 @@ def summary():
     user = None
     if g.user:
         user = dict(name=g.user["name"], admin=bool(g.user["admin"]), quota=access.quota(g.user["id"]))
+    remote = cmsg.available_to(g.user)
+    local = advisor.available()
     return jsonify(user=user, configured=READY, registry=data.get("summary", {}), database=stats,
                    projects=project_files() if user else {}, max_candidates=planner.MAX_CANDIDATES,
-                   assistant=dict(available=advisor.available(), model=advisor.ENGINE, max_rounds=autopilot.MAX_ROUNDS,
-                                  max_calls=autopilot.MAX_CALLS, cmsg=dict(configured=cmsg.configured(), model=cmsg.MODEL)),
+                   assistant=dict(default_provider="cmsg" if remote else "local",
+                                  model=cmsg.MODEL if remote else advisor.ENGINE, available=remote or local,
+                                  local=dict(available=local, model=advisor.ENGINE),
+                                  cmsg=dict(configured=remote, model=cmsg.MODEL),
+                                  max_rounds=autopilot.MAX_ROUNDS, max_calls=autopilot.MAX_CALLS),
                    defaults=prescreen.DEFAULTS, aliases=models.screen_catalog(data) if user and READY else {})
 
 

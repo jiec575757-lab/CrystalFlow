@@ -633,6 +633,16 @@ class ProjectRun:
                     access.job_status(job, state["status"])
 
 
+def planning_provider(data):
+    remote = cmsg.available_to(g.user)
+    provider = data.get("provider", "cmsg" if remote else "local")
+    if provider not in ("local", "cmsg"):
+        raise ValueError("请选择本机助手或 CMSG。")
+    if provider == "cmsg" and not remote:
+        raise ValueError("当前工作台未开放 CMSG，请选择本机助手。")
+    return provider
+
+
 def register(app, root, public_db, render_report):
     def load(key):
         folder = root() / key
@@ -652,13 +662,8 @@ def register(app, root, public_db, render_report):
     def start(folder, state, action, provider="local", message=None, optimizer="tpe"):
         """Called under state_lock. Persist ownership before returning control to the browser."""
         automatic = action in ("auto", "optimize")
-        if automatic:
-            if optimizer not in ("tpe", "stepwise"):
-                raise ValueError("请选择贝叶斯优化或逐项调整。")
-            if provider not in ("local", "cmsg"):
-                raise ValueError("请选择本机助手或 CMSG。")
-            if provider == "cmsg" and not cmsg.configured():
-                raise ValueError("服务端未配置 CMSG，请选择本机助手。")
+        if automatic and optimizer not in ("tpe", "stepwise"):
+            raise ValueError("请选择贝叶斯优化或逐项调整。")
         owner = g.user["id"]
         if shutil.disk_usage(access.STATE).free < 5 * 1024**3:
             raise ValueError("服务器工作盘空间不足，已暂停新任务。")
@@ -723,7 +728,7 @@ def register(app, root, public_db, render_report):
         card = planner.suggested(name,text or name,"demo" if kind == "demo" else "blank")
         result = None
         if kind == "auto":
-            result = advisor.proposal(card, text or name, data.get("provider", "local"))
+            result = advisor.proposal(card, text or name, planning_provider(data))
             card = result["card"]
             proposed = suggest(result, public_db)
         elif text and kind == "demo":
@@ -738,7 +743,7 @@ def register(app, root, public_db, render_report):
                          revision=0,round=None,phase="方案草稿")
             say(state,text or name,"user")
             if kind == "autopilot":
-                return start(folder, state, "auto", data.get("provider", "local"), text or name,
+                return start(folder, state, "auto", planning_provider(data), text or name,
                              data.get("optimizer", "tpe"))
             folder.mkdir()
             if result:
@@ -825,7 +830,7 @@ def register(app, root, public_db, render_report):
                 result = dict(card=base, info=info)
             engine = "本地 MP · 方案补全"
         else:
-            result = advisor.proposal(base, text, data.get("provider", "local"))
+            result = advisor.proposal(base, text, planning_provider(data))
             if previous:
                 mp_plan.edited(base, result["card"], previous)
             if previous and not original:
@@ -879,7 +884,7 @@ def register(app, root, public_db, render_report):
                 if not state.get("round"):
                     raise ValueError("请先完成一轮经典材料测试。")
                 say(state, "继续优化经典材料测试方案，完成后由我选择。", "user")
-                return start(folder, state, action, data.get("provider", "local"),
+                return start(folder, state, action, planning_provider(data),
                              optimizer=data.get("optimizer", "tpe"))
             if action == "auto":
                 message = planner.brief(data["message"]) if data.get("message") else ""
@@ -888,7 +893,7 @@ def register(app, root, public_db, render_report):
                                 r"(?:直到(?:达标|通过)(?:为止)?)?)[。！]?", message):
                     message = ""
                 say(state, message or ("继续全自动筛选" if state.get("round") else "开始全自动筛选"), "user")
-                return start(folder, state, action, data.get("provider", "local"), message,
+                return start(folder, state, action, planning_provider(data), message,
                              data.get("optimizer", state.get("automation", {}).get("optimizer", "tpe")))
             if action == "dismiss":
                 state.pop("proposal",None)

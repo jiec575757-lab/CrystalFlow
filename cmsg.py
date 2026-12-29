@@ -14,7 +14,13 @@ request_lock = Lock()
 
 
 def configured():
-    return os.getenv("CRYSTALFLOW_ENABLE_CMSG") == "1" and bool(os.getenv("CMSG_API_KEY", "").strip())
+    scope = os.getenv("CRYSTALFLOW_ENABLE_CMSG")
+    return scope in ("1", "admin") and bool(os.getenv("CMSG_API_KEY", "").strip())
+
+
+def available_to(user):
+    """A server credential may be limited to administrators or shared with all invited accounts."""
+    return bool(user and configured() and (user["admin"] or os.getenv("CRYSTALFLOW_ENABLE_CMSG") == "1"))
 
 
 def completed_response(response):

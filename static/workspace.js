@@ -23,9 +23,10 @@ function budget(assistant,provider,optimizer) {
     :'本机识别需求，按 Skill 规则选用兼容权重与备选判据。')
 }
 function assistants(assistant) {
-  const cloud=assistant?.cmsg
-  return opt('local',assistant?.available?'本机 Qwen · 4B':'本机规则助手')+
-    (cloud?.configured?opt('cmsg','CMSG · '+cloud.model):'')
+  const local=opt('local',assistant.local.available?'本机 Qwen · 4B':'本机规则助手')
+  const cloud=assistant.cmsg
+  if(cloud.configured)return opt('cmsg','CMSG · '+cloud.model)+local
+  return local
 }
 
 function newProject(create,assistant,provider,demo=false) {
@@ -48,7 +49,7 @@ function newProject(create,assistant,provider,demo=false) {
     $('#create-assistant').hidden=!['autopilot','auto'].includes(kind.value)
     $('#create-optimizer').hidden=kind.value!=='autopilot'
     $('button',form).textContent=kind.value==='autopilot'?'创建并全自动运行':'创建项目'
-    const local=assistant?.available?'本机 Qwen 识别需求，平台按模型库核对指标和单位。':'当前使用本机规则提取明确指标。'
+    const local=assistant.local.available?'本机 Qwen 识别需求，平台按模型库核对指标和单位。':'当前使用本机规则提取明确指标。'
     $('#kind-help').textContent={
       autopilot:'助手拟定方案并匹配 MP 对照，明确的物理目标与验收线固定。'+budget(assistant,provider.value,optimizer.value),
       auto:(provider.value==='cmsg'?remoteNotice:local)+'识别后从本地 MP 库匹配晶相，生成候选范围、多目标标准和正负对照，核对后采用。',
@@ -459,20 +460,20 @@ export function workspace(bench,session) {
   const assistant=session.assistant
   bench.innerHTML=`<div class="workspace-toolbar">
       <div class="project-selector"><select id="switch-project" aria-label="切换本机项目"><option>选择项目</option></select>
-      <label class="planner-engine">决策助手<select id="planner-provider">${assistants(assistant)}</select></label></div>
+      <label class="planner-engine"><span>决策助手</span><select id="planner-provider">${assistants(assistant)}</select></label></div>
       <div class="actions"><a class="text" href="#lab">${icon('chart',16)} 优化演示</a>
       <button class="btn primary" id="new-run">${icon('plus',17)} 新建项目</button></div>
     </div><div id="workspace-body"></div>`
   const body=$('#workspace-body',bench),select=$('#switch-project',bench)
   const provider=$('#planner-provider',bench)
   const driver=provider.parentNode
-  const defaultProvider=assistant?.cmsg?.configured?'cmsg':'local'
+  const defaultProvider=assistant.default_provider
   provider.onchange=()=>{
     const notice=$('#remote-notice',bench)
     if(notice)notice.textContent=budget(assistant,provider.value,$('#optimizer',body)?.value)
   }
   function chooseProvider(value) {
-    provider.value=value==='cmsg'&&assistant?.cmsg?.configured?'cmsg':'local'
+    provider.value=value
     provider.onchange()
   }
   chooseProvider(defaultProvider)
@@ -483,13 +484,15 @@ export function workspace(bench,session) {
     select.value=state?.id||''
     return records
   }
-  async function open(id) {
+  async function open(id,selectedProvider) {
     const t=++token
     clearTimeout(timer)
     const next=id?await api('workspace/'+id):null
     if(closed||t!==token)return
     const same=state?.id===next?.id
-    if(!same)chooseProvider(next?.automation?.provider||next?.proposal?.info.provider||next?.analysis?.provider||defaultProvider)
+    // A previous run's engine is provenance, not a preference for the next request.
+    if(!same)chooseProvider(next?.auto_running?next.automation.provider:selectedProvider||defaultProvider)
+    else if(next&&done(next)&&!done(state))chooseProvider(defaultProvider)
     const changed=!same||next?.revision!==state?.revision||next?.pause_requested!==state?.pause_requested
     state=next
     if(id)localStorage.setItem(key,id)
@@ -550,7 +553,7 @@ export function workspace(bench,session) {
     try{
       const record=await api('workspace',data)
       if(!closed){
-        await open(record.id)
+        await open(record.id,data.provider)
       }
     }finally{
       busy=false
@@ -558,12 +561,12 @@ export function workspace(bench,session) {
       provider.disabled=!!state&&working(state)
     }
   }
-  $('#new-run',bench).onclick=()=>newProject(create,assistant,provider.value)
+  $('#new-run',bench).onclick=()=>newProject(create,assistant,state&&!done(state)?defaultProvider:provider.value)
   select.onchange=()=>open(select.value).catch(retry)
   function draw(same) {
     provider.disabled=!!state&&working(state)
     if(!state){
-      driver.hidden=false
+      $('span',driver).textContent='新项目助手'
       $('.project-selector',bench).append(driver)
       body.innerHTML=track(null)+`<section class="panel start-run">
         <div><h2>从一个材料需求开始</h2>
@@ -573,7 +576,7 @@ export function workspace(bench,session) {
         <p>用 GaAs、InP、GaP 和 InAs 检查带隙与体积模量，再到公共库筛选。</p>
         <button class="text" id="use-example">载入示例方案 ${icon('arrow',16)}</button></div></section>`
       $('#begin-project').onclick=()=>newProject(create,assistant,provider.value)
-      $('#use-example').onclick=()=>newProject(create,assistant,'local',true)
+      $('#use-example').onclick=()=>newProject(create,assistant,defaultProvider,true)
       return
     }
     const id=state.id,active=working(state),finished=done(state)
@@ -611,8 +614,9 @@ export function workspace(bench,session) {
         <p class="small" role="status" id="request-status"></p>`}
       ${history(state)}
     </section><aside class="panel plan-summary">${summary(state,session.aliases)}</aside></div>`
-    $('#engine-spot',body).append(driver)
-    driver.hidden=finished
+    $('span',driver).textContent=finished?'新项目助手':'决策助手'
+    const engineSlot=finished?$('.project-selector',bench):$('#engine-spot',body)
+    engineSlot.append(driver)
     provider.onchange()
     const messages=$('.messages',body)
     messages.scrollTop=scroll??messages.scrollHeight
